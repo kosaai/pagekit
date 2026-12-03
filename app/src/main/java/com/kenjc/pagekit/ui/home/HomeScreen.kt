@@ -31,6 +31,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,6 +89,7 @@ fun HomeScreen(
     val vm: HomeViewModel = (LocalContext.current.applicationContext as PageKitApp).homeViewModel
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var fullBrowser by rememberSaveable { mutableStateOf(false) }
     var urlInput by rememberSaveable {
         mutableStateOf(initialUrl.orEmpty())
     }
@@ -100,6 +107,28 @@ fun HomeScreen(
     val activeSessionId by vm.activeSessionId.collectAsStateWithLifecycle()
 
     var showProxyDialog by rememberSaveable { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val currentWebView = activeWebView ?: vm.loader.webView
+    val browserState = rememberFullBrowserState(currentWebView, fullBrowser)
+
+    fun openBrowser() {
+        focusManager.clearFocus()
+        selectedTab = 0
+        fullBrowser = true
+    }
+
+    fun openDashboard() {
+        focusManager.clearFocus()
+        currentWebView.url?.takeIf { it.isNotBlank() }?.let { urlInput = it }
+        fullBrowser = false
+        selectedTab = 0
+    }
+
+    fun loadFromDashboard() {
+        if (urlInput.isBlank()) return
+        vm.loadUrl(urlInput)
+        openBrowser()
+    }
 
     // intent 驱动：初始 URL + 就绪后自动提取（adb/MCP 验证入口；提取在 VM 侧自动触发）
     LaunchedEffect(initialUrl, autoExtract) {
@@ -108,14 +137,29 @@ fun HomeScreen(
     }
 
     // 网页 Tab 内按返回键优先走 WebView 后退
-    if (selectedTab == 0) {
-        BackHandler(enabled = canGoBack) { vm.goBack() }
+    BackHandler(enabled = fullBrowser || (selectedTab == 0 && canGoBack)) {
+        if (fullBrowser) {
+            if (currentWebView.canGoBack()) currentWebView.goBack() else openDashboard()
+        } else {
+            vm.goBack()
+        }
     }
 
     Scaffold(
         modifier = modifier,
         topBar = {
-            TopAppBar(
+            if (fullBrowser) {
+                FullBrowserTopBar(
+                    webView = currentWebView,
+                    state = browserState,
+                    onClose = ::openDashboard,
+                    onNavigate = { url ->
+                        if (currentWebView === vm.loader.webView) vm.loadUrl(url)
+                        else currentWebView.loadUrl(url)
+                    },
+                )
+            } else {
+                TopAppBar(
                 title = { Text(activeSessionId?.let { "PageKit · ${ltrDisplay(it)}" } ?: "PageKit") },
                 actions = {
                     IconButton(onClick = onEnterScreensaver) {
@@ -125,7 +169,34 @@ fun HomeScreen(
                         Icon(Icons.Default.Settings, contentDescription = "الإعدادات")
                     }
                 },
-            )
+                )
+            }
+        },
+        bottomBar = {
+            if (fullBrowser) {
+                FullBrowserBottomBar(
+                    state = browserState,
+                    onBack = { if (currentWebView.canGoBack()) currentWebView.goBack() },
+                    onForward = { if (currentWebView.canGoForward()) currentWebView.goForward() },
+                    onReload = { if (!currentWebView.url.isNullOrBlank()) currentWebView.reload() },
+                    onClose = ::openDashboard,
+                )
+            } else {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = true,
+                        onClick = {},
+                        icon = { Icon(Icons.Default.Home, contentDescription = null) },
+                        label = { Text("التحكم") },
+                    )
+                    NavigationBarItem(
+                        selected = false,
+                        onClick = ::openBrowser,
+                        icon = { Icon(Icons.Default.Menu, contentDescription = null) },
+                        label = { Text("المتصفح") },
+                    )
+                }
+            }
         },
     ) { padding ->
         Column(
@@ -133,6 +204,7 @@ fun HomeScreen(
                 .padding(padding)
                 .fillMaxSize(),
         ) {
+            if (!fullBrowser) {
             // URL 输入栏 + 加载 + 提取
             Row(
                 modifier = Modifier
@@ -151,13 +223,11 @@ fun HomeScreen(
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                         imeAction = ImeAction.Go,
                     ),
+                    keyboardActions = KeyboardActions(onGo = { loadFromDashboard() }),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(
-                    onClick = {
-                        selectedTab = 0
-                        vm.loadUrl(urlInput)
-                    },
+                    onClick = ::loadFromDashboard,
                     enabled = urlInput.isNotBlank(),
                 ) {
                     Text("تحميل")
@@ -225,13 +295,13 @@ fun HomeScreen(
                 )
             }
 
-            // 内容区
+            }
+
+            // One WebView host for both layouts. Keep its composition identity when
+            // expanding or collapsing the browser; never create a second browser.
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                when (selectedTab) {
-                    0 -> {
-                        // 跟随当前活跃 session 的 WebView：Agent 在哪个页面干活，屏上就显示哪个。
-                        val currentWebView = activeWebView ?: vm.loader.webView.takeIf { loadState !is LoadState.Idle }
-                        if (currentWebView != null) {
+                if (fullBrowser || selectedTab == 0) {
+                        if (fullBrowser || activeWebView != null || loadState !is LoadState.Idle) {
                             WebViewTab(webView = currentWebView)
                         } else {
                             Box(Modifier.fillMaxSize()) {
@@ -242,7 +312,7 @@ fun HomeScreen(
                                 )
                             }
                         }
-                        if (loadState is LoadState.Loading) {
+                        if (!fullBrowser && loadState is LoadState.Loading) {
                             // 不叠加旋转指示器：Compose 的无限动画会每帧重绘整个窗口（含 WebView），
                             // 在页面长时间停在 Loading 时实测把整机 CPU 打到 170%+（约 1.7 核）。
                             // 加载进度由上方状态栏文本（「加载中… <url>」）承载，静态绘制不产生逐帧重绘。
@@ -255,14 +325,13 @@ fun HomeScreen(
                                 color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        ElementsPanel(vm)
+                        if (!fullBrowser) ElementsPanel(vm)
+                } else {
+                    when (selectedTab) {
+                        1 -> MarkdownTab(extractState)
+                        2 -> JsonTab(extractState)
+                        else -> PromptTab(vm, extractState)
                     }
-
-                    1 -> MarkdownTab(extractState)
-
-                    2 -> JsonTab(extractState)
-
-                    else -> PromptTab(vm, extractState)
                 }
             }
         }
