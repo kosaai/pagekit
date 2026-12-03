@@ -197,7 +197,7 @@ class BrowserSessionRegistryTest {
         busy.cancel()
     }
 
-    @Test
+    @Test(timeout = 10_000)
     fun queuedSessionOperationDoesNotBlockOtherSessions() = runBlocking {
         val registry = BrowserSessionRegistry(
             profileId = "test",
@@ -208,17 +208,34 @@ class BrowserSessionRegistryTest {
         )
         val busyId = registry.create("s0_0000000000000001").sessionId
         val freeId = registry.create("s0_0000000000000002").sessionId
+        val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
+        val queuedEntered = CompletableDeferred<Unit>()
         val busy = launch(start = CoroutineStart.UNDISPATCHED) {
-            registry.withApi(busyId) { release.await() }
+            registry.withApi(busyId) {
+                entered.complete(Unit)
+                release.await()
+            }
         }
         val queued = launch(start = CoroutineStart.UNDISPATCHED) {
-            registry.withApi(busyId) { it.currentUrl() }
+            registry.withApi(busyId) {
+                queuedEntered.complete(Unit)
+                it.currentUrl()
+            }
         }
         try {
             withTimeout(1_000) {
+                entered.await()
+                assertFalse("second operation must wait on the same session", queuedEntered.isCompleted)
+                assertFalse(queued.isCompleted)
                 assertEquals(listOf(freeId), registry.list().map { it.sessionId })
-                registry.withApi(freeId) { it.currentUrl() }
+                assertEquals("", registry.withApi(freeId) { it.currentUrl() })
+                assertFalse("busy session must remain reserved", queuedEntered.isCompleted)
+                release.complete(Unit)
+                busy.join()
+                queued.join()
+                assertTrue("queued operation must resume after release", queuedEntered.isCompleted)
+                assertEquals(setOf(busyId, freeId), registry.list().map { it.sessionId }.toSet())
             }
         } finally {
             release.complete(Unit)
@@ -227,7 +244,7 @@ class BrowserSessionRegistryTest {
         }
     }
 
-    @Test
+    @Test(timeout = 10_000)
     fun cancelledPoolWaitLeavesRegistryUsable() = runBlocking {
         val registry = BrowserSessionRegistry(
             profileId = "test",
@@ -238,20 +255,35 @@ class BrowserSessionRegistryTest {
             },
         )
         val id = registry.create("s0_0000000000000001").sessionId
+        val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
+        val cancelledBlockRan = AtomicBoolean(false)
         val busy = launch(start = CoroutineStart.UNDISPATCHED) {
-            registry.withApi(id) { release.await() }
+            registry.withApi(id) {
+                entered.complete(Unit)
+                release.await()
+            }
         }
         val queued = launch(start = CoroutineStart.UNDISPATCHED) {
-            registry.withAnyApi { it.currentUrl() }
+            registry.withAnyApi {
+                cancelledBlockRan.set(true)
+                it.currentUrl()
+            }
         }
         try {
-            queued.cancelAndJoin()
-            release.complete(Unit)
-            busy.join()
             withTimeout(1_000) {
+                entered.await()
+                assertFalse(queued.isCompleted)
+                assertFalse(cancelledBlockRan.get())
+                queued.cancelAndJoin()
+                assertTrue(queued.isCancelled)
+                assertFalse("cancellation must not release another operation's lease", busy.isCompleted)
+                assertTrue("registry must remain responsive while the first operation runs", registry.list().isEmpty())
+                release.complete(Unit)
+                busy.join()
                 assertEquals(id, registry.withAnyApi { it.currentUrl() }.first)
-                assertEquals(1, registry.list().size)
+                assertEquals(listOf(id), registry.list().map { it.sessionId })
+                assertFalse("cancelled work must never execute", cancelledBlockRan.get())
             }
         } finally {
             release.complete(Unit)
