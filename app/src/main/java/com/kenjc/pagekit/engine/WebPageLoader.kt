@@ -162,7 +162,7 @@ class WebPageLoader(
                 cancelTimers()
                 state.value = LoadState.Failed(
                     url = request.url.toString(),
-                    message = error.description?.toString() ?: "加载失败",
+                    message = error.description?.toString() ?: "فشل تحميل الصفحة",
                 )
             }
         }

@@ -40,7 +40,7 @@ class McpTokenStore(
      * 值需满足 [TOKEN_PATTERN]（与自动生成的同格式，防止误存空白或含空格的串）。
      */
     fun set(value: String): String = synchronized(this) {
-        require(TOKEN_PATTERN.matches(value)) { "invalid token: 32-128 位 A-Za-z0-9_-" }
+        require(TOKEN_PATTERN.matches(value)) { "invalid token: 32–128 characters A-Za-z0-9_-" }
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
             .edit().putString(KEY_TOKEN, value).commit()
         writePrivateTokenFile(value)

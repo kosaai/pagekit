@@ -38,7 +38,7 @@ object MarkdownSectionParser {
 
     fun parse(title: String, markdown: String): List<CachedSection> {
         val sections = mutableListOf<Pair<String, StringBuilder>>()
-        var currentHeading = title.ifBlank { "正文" }
+        var currentHeading = title.ifBlank { "المحتوى" }
         var current = StringBuilder()
         var fence: Char? = null
         var fenceLength = 0

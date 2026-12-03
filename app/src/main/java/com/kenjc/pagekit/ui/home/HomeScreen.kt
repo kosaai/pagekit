@@ -53,10 +53,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kenjc.pagekit.PageKitApp
 import com.kenjc.pagekit.compress.PromptBuilder
 import com.kenjc.pagekit.engine.LoadState
+import com.kenjc.pagekit.ui.arabicErrorMessage
 import com.kenjc.pagekit.mcp.McpTokenStore
 
 /** 顶部视图 Tab，顺序与 PLAN.md 一致：网页 / Markdown / JSON / Prompt */
-private val VIEW_TABS = listOf("网页", "Markdown", "JSON", "Prompt")
+private val VIEW_TABS = listOf("صفحة الويب", "Markdown", "JSON", "Prompt")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -106,10 +107,10 @@ fun HomeScreen(
                 title = { Text(if (activeSessionId != null) "PageKit · $activeSessionId" else "PageKit") },
                 actions = {
                     IconButton(onClick = onEnterScreensaver) {
-                        Icon(Icons.Default.Lock, contentDescription = "立即进入屏保")
+                        Icon(Icons.Default.Lock, contentDescription = "تشغيل شاشة التوقف الآن")
                     }
                     IconButton(onClick = { showProxyDialog = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "设置")
+                        Icon(Icons.Default.Settings, contentDescription = "الإعدادات")
                     }
                 },
             )
@@ -143,7 +144,7 @@ fun HomeScreen(
                     onClick = { vm.loadUrl(urlInput) },
                     enabled = urlInput.isNotBlank(),
                 ) {
-                    Text("加载")
+                    Text("تحميل")
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 OutlinedButton(
@@ -152,7 +153,7 @@ fun HomeScreen(
                         !extractState.running &&
                         (compressionMode != "focus" || focusIntent.isNotBlank()),
                 ) {
-                    Text("提取")
+                    Text("استخراج")
                 }
             }
 
@@ -165,7 +166,7 @@ fun HomeScreen(
                         onClick = { vm.setCompressionMode(mode) },
                         enabled = compressionMode != mode,
                         modifier = Modifier.padding(end = 6.dp),
-                    ) { Text(mode) }
+                    ) { Text(when (mode) { "raw" -> "خام"; "compact" -> "مختصر"; "focus" -> "مركّز"; else -> mode }) }
                 }
                 if (compressionMode == "focus") {
                     OutlinedTextField(
@@ -173,7 +174,7 @@ fun HomeScreen(
                         onValueChange = vm::setFocusIntent,
                         modifier = Modifier.weight(1f),
                         singleLine = true,
-                        label = { Text("Focus 意图") },
+                        label = { Text("هدف الاستخراج") },
                     )
                 }
             }
@@ -197,10 +198,10 @@ fun HomeScreen(
             ) {
                 Text(
                     text = when (val s = loadState) {
-                        is LoadState.Idle -> "输入 URL 后点「加载」"
-                        is LoadState.Loading -> "加载中… ${s.url}"
-                        is LoadState.Ready -> "已就绪 · ${s.elapsedMs}ms · ${s.title.ifBlank { s.url }}"
-                        is LoadState.Failed -> "加载失败：${s.message}"
+                        is LoadState.Idle -> "أدخل URL ثم اضغط على تحميل"
+                        is LoadState.Loading -> "جارٍ التحميل… ${s.url}"
+                        is LoadState.Ready -> "جاهزة · ${s.elapsedMs}ms · ${s.title.ifBlank { s.url }}"
+                        is LoadState.Failed -> "فشل التحميل: ${arabicErrorMessage(s.message)}"
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -218,7 +219,7 @@ fun HomeScreen(
                         } else {
                             Box(Modifier.fillMaxSize()) {
                                 Text(
-                                    "等待任务…\nAgent 请求到达后此处显示对应页面",
+                                    "بانتظار المهام…\nستظهر الصفحة هنا عند وصول طلب من Agent",
                                     modifier = Modifier.align(Alignment.Center),
                                     color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -229,7 +230,7 @@ fun HomeScreen(
                             // 在页面长时间停在 Loading 时实测把整机 CPU 打到 170%+（约 1.7 核）。
                             // 加载进度由上方状态栏文本（「加载中… <url>」）承载，静态绘制不产生逐帧重绘。
                             Text(
-                                "加载中…",
+                                "جارٍ التحميل…",
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
                                     .padding(top = 8.dp),
@@ -273,7 +274,7 @@ fun HomeScreen(
 private fun MarkdownTab(state: ExtractUiState, modifier: Modifier = Modifier) {
     ResultPane(
         state = state,
-        emptyHint = "先在「网页」Tab 加载并点「提取」",
+        emptyHint = "حمّل الصفحة من تبويب الويب ثم اضغط على استخراج",
         text = { it.markdown },
         modifier = modifier,
     )
@@ -283,8 +284,8 @@ private fun MarkdownTab(state: ExtractUiState, modifier: Modifier = Modifier) {
 private fun JsonTab(state: ExtractUiState, modifier: Modifier = Modifier) {
     ResultPane(
         state = state,
-        emptyHint = "提取后展示结构化 JSON；compact/focus 会填充语义字段",
-        text = { it.json.ifBlank { "（结构化装配未完成）" } },
+        emptyHint = "تظهر بيانات JSON بعد الاستخراج؛ يملأ الوضع المختصر والمركّز الحقول الدلالية",
+        text = { it.json.ifBlank { "(لم يكتمل إعداد البيانات)" } },
         modifier = modifier,
     )
 }
@@ -329,25 +330,25 @@ private fun PromptTab(vm: HomeViewModel, state: ExtractUiState, modifier: Modifi
                 onValueChange = vm::setFocusIntent,
                 modifier = Modifier.weight(1f),
                 singleLine = true,
-                label = { Text("用户意图（Focus 模式，可空）") },
+                label = { Text("هدف المستخدم (اختياري في وضع Focus)") },
             )
             Spacer(modifier = Modifier.width(8.dp))
-            TextButton(onClick = ::copy, enabled = state.ok) { Text("复制完整 Prompt") }
+            TextButton(onClick = ::copy, enabled = state.ok) { Text("نسخ Prompt كامل") }
         }
-        Text("OpenAI-compatible Compressor", modifier = Modifier.padding(top = 16.dp))
+        Text("ضغط المحتوى المتوافق مع OpenAI", modifier = Modifier.padding(top = 16.dp))
         OutlinedTextField(
             value = endpoint,
             onValueChange = { endpoint = it },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            label = { Text("Endpoint（base URL）") },
+            label = { Text("عنوان Endpoint (base URL)") },
         )
         OutlinedTextField(
             value = model,
             onValueChange = { model = it },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            label = { Text("Model") },
+            label = { Text("النموذج") },
         )
         OutlinedTextField(
             value = apiKey,
@@ -355,22 +356,22 @@ private fun PromptTab(vm: HomeViewModel, state: ExtractUiState, modifier: Modifi
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
-            label = { Text(if (llmStatus.hasApiKey) "API key（已保存；留空则保留）" else "API key（本地模型可空）") },
+            label = { Text(if (llmStatus.hasApiKey) "API Key (محفوظ؛ اتركه فارغًا للاحتفاظ به)" else "API Key (اختياري للنموذج المحلي)") },
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = {
                 vm.saveLlmConfig(endpoint, model, apiKey)
                 apiKey = ""
-            }) { Text("保存 LLM 配置") }
+            }) { Text("حفظ إعدادات LLM") }
             Text(
                 llmConfigMessage.ifBlank {
-                    if (llmStatus.configured) "已配置" else "未配置（raw 不受影响）"
+                    if (llmStatus.configured) "تم الإعداد" else "غير مُعدّ (الوضع الخام لا يتأثر)"
                 },
                 modifier = Modifier.padding(start = 8.dp),
             )
         }
         Text(
-            prompt.ifBlank { "提取后可导出 SPECS.md 三段完整 Prompt" },
+            prompt.ifBlank { "بعد الاستخراج يمكنك تصدير Prompt الكامل بأقسامه الثلاثة" },
             modifier = Modifier.padding(top = 8.dp),
             fontFamily = FontFamily.Monospace,
         )
@@ -400,7 +401,7 @@ private fun ResultPane(
             android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(android.content.Intent.EXTRA_TEXT, content())
-            }.let { android.content.Intent.createChooser(it, "分享") },
+            }.let { android.content.Intent.createChooser(it, "مشاركة") },
         )
     }
 
@@ -408,7 +409,7 @@ private fun ResultPane(
         state.running -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             // 同上：静止文本代替无限旋转动画，避免提取期间逐帧重绘整个窗口。
             Text(
-                "提取中…",
+                "جارٍ الاستخراج…",
                 style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                 color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -428,8 +429,8 @@ private fun ResultPane(
                     style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = ::copy) { Text("复制") }
-                TextButton(onClick = ::share) { Text("分享") }
+                TextButton(onClick = ::copy) { Text("نسخ") }
+                TextButton(onClick = ::share) { Text("مشاركة") }
             }
             Text(
                 content(),
@@ -476,9 +477,9 @@ private fun BoxScope.ElementsPanel(vm: HomeViewModel) {
                         .verticalScroll(rememberScrollState()),
                 ) {
                     Row {
-                        TextButton(onClick = vm::snapshotElements) { Text("快照") }
+                        TextButton(onClick = vm::snapshotElements) { Text("لقطة العناصر") }
                         TextButton(onClick = vm::toggleAnnotate) {
-                            Text(if (annotateOn) "标注:开" else "标注:关")
+                            Text(if (annotateOn) "تمييز العناصر: تشغيل" else "تمييز العناصر: إيقاف")
                         }
                     }
                     elements.forEach { line ->
@@ -491,7 +492,7 @@ private fun BoxScope.ElementsPanel(vm: HomeViewModel) {
                         }
                     }
                     if (elements.isEmpty()) {
-                        Text("点「快照」枚举页面元素", style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
+                        Text("اضغط على لقطة العناصر لعرض عناصر الصفحة", style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -535,17 +536,17 @@ private fun ProxySettingsDialog(
                     onSave(enabled, host.trim(), portNum, bypass.trim())
                 },
                 enabled = !enabled || (host.isNotBlank() && portNumValid(port, portError)),
-            ) { Text("保存") }
+            ) { Text("حفظ") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
         },
-        title = { Text("设置") },
+        title = { Text("الإعدادات") },
         text = {
             // 分页 + 可滚动：小屏（内容高度受限）也不会把操作按钮挤出可视区
             Column {
                 TabRow(selectedTabIndex = settingsTab) {
-                    listOf("代理", "屏保", "并发", "Token").forEachIndexed { index, label ->
+                    listOf("الوكيل", "شاشة التوقف", "التزامن", "Token").forEachIndexed { index, label ->
                         Tab(
                             selected = settingsTab == index,
                             onClick = { settingsTab = index },
@@ -565,13 +566,13 @@ private fun ProxySettingsDialog(
                         0 -> {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(checked = enabled, onCheckedChange = { enabled = it })
-                                Text("启用代理（仅 WebView）")
+                                Text("تفعيل الوكيل (WebView فقط)")
                             }
                             OutlinedTextField(
                                 value = host,
                                 onValueChange = { host = it },
-                                label = { Text("代理地址") },
-                                placeholder = { Text("如 127.0.0.1") },
+                                label = { Text("عنوان الوكيل") },
+                                placeholder = { Text("مثل 127.0.0.1") },
                                 singleLine = true,
                                 enabled = enabled,
                                 modifier = Modifier.fillMaxWidth(),
@@ -582,11 +583,11 @@ private fun ProxySettingsDialog(
                                     port = it.filter { c -> c.isDigit() }
                                     portError = port.isNotBlank() && (port.toIntOrNull()?.let { p -> p !in 1..65535 } ?: true)
                                 },
-                                label = { Text("端口") },
-                                placeholder = { Text("如 7890") },
+                                label = { Text("المنفذ") },
+                                placeholder = { Text("مثل 7890") },
                                 singleLine = true,
                                 isError = portError,
-                                supportingText = if (portError) ({ Text("端口范围 1-65535") }) else null,
+                                supportingText = if (portError) ({ Text("نطاق المنفذ: 1–65535") }) else null,
                                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number),
                                 enabled = enabled,
                                 modifier = Modifier.fillMaxWidth(),
@@ -594,9 +595,9 @@ private fun ProxySettingsDialog(
                             OutlinedTextField(
                                 value = bypass,
                                 onValueChange = { bypass = it },
-                                label = { Text("不走代理的地址") },
-                                placeholder = { Text("如 localhost;10.0.0.0/8;*.local") },
-                                supportingText = { Text("分号分隔，留空表示全部走代理") },
+                                label = { Text("العناوين المستثناة من الوكيل") },
+                                placeholder = { Text("مثل localhost;10.0.0.0/8;*.local") },
+                                supportingText = { Text("افصل بفاصلة منقوطة؛ اتركه فارغًا لتمرير الكل عبر الوكيل") },
                                 singleLine = true,
                                 enabled = enabled,
                                 modifier = Modifier.fillMaxWidth(),
@@ -604,14 +605,14 @@ private fun ProxySettingsDialog(
                         }
                         1 -> {
                             Text(
-                                "闲置进入时间",
+                                "مدة الخمول قبل تشغيل شاشة التوقف",
                                 style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
                             )
                             // FlowRow：窄屏自动换行，不会溢出
                             androidx.compose.foundation.layout.FlowRow(
                                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
                             ) {
-                                listOf(30_000L to "30秒", 60_000L to "1分", 120_000L to "2分", 300_000L to "5分", 0L to "关闭")
+                                listOf(30_000L to "30 ثانية", 60_000L to "دقيقة", 120_000L to "دقيقتان", 300_000L to "5 دقائق", 0L to "إيقاف")
                                     .forEach { (value, label) ->
                                         androidx.compose.material3.FilterChip(
                                             selected = screensaverTimeoutMs == value,
@@ -621,14 +622,14 @@ private fun ProxySettingsDialog(
                                     }
                             }
                             Text(
-                                "顶栏锁图标可立即进入；应用启动后也会立即进入屏保。",
+                                "يمكن تشغيل شاشة التوقف فورًا من رمز القفل بالأعلى، وتعمل أيضًا عند بدء التطبيق.",
                                 fontSize = 12.sp,
                                 color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         2 -> {
                             Text(
-                                "每 Profile 的最大并发 Session 数",
+                                "الحد الأقصى للجلسات المتزامنة لكل ملف تعريف",
                                 style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
                             )
                             var concurrencyExpanded by remember { mutableStateOf(false) }
@@ -640,7 +641,7 @@ private fun ProxySettingsDialog(
                                     value = "$maxSessions",
                                     onValueChange = {},
                                     readOnly = true,
-                                    label = { Text("并发数") },
+                                    label = { Text("عدد الجلسات المتزامنة") },
                                     trailingIcon = {
                                         androidx.compose.material3.ExposedDropdownMenuDefaults.TrailingIcon(expanded = concurrencyExpanded)
                                     },
@@ -654,7 +655,7 @@ private fun ProxySettingsDialog(
                                 ) {
                                     (1..8).forEach { value ->
                                         androidx.compose.material3.DropdownMenuItem(
-                                            text = { Text("$value 个 Session" + if (value == 4) "（默认）" else "") },
+                                            text = { Text("عدد الجلسات: $value" + if (value == 4) " (افتراضي)" else "") },
                                             onClick = {
                                                 onSaveMaxSessions(value)
                                                 concurrencyExpanded = false
@@ -664,14 +665,14 @@ private fun ProxySettingsDialog(
                                 }
                             }
                             Text(
-                                "无 session_id 调用时的自动池上限；调小立即收缩，worker 进程下次重建生效。",
+                                "الحد الأقصى للجلسات التلقائية عند عدم تحديد session_id؛ يُطبّق التخفيض فورًا، وعلى العمليات الفرعية عند إعادة إنشائها.",
                                 fontSize = 12.sp,
                                 color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         else -> {
                             Text(
-                                "MCP 访问 Token",
+                                "Token الوصول إلى MCP",
                                 style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
                             )
                             // 单行等宽截断：任何屏宽都不撑破布局
@@ -689,12 +690,12 @@ private fun ProxySettingsDialog(
                                         clipboard.setText(androidx.compose.ui.text.AnnotatedString(mcpToken))
                                         tokenCopied = true
                                     },
-                                ) { Text(if (tokenCopied) "已复制" else "复制") }
-                                TextButton(onClick = { confirmResetToken = true }) { Text("重置") }
+                                ) { Text(if (tokenCopied) "تم النسخ" else "نسخ") }
+                                TextButton(onClick = { confirmResetToken = true }) { Text("إعادة تعيين") }
                             }
                             androidx.compose.material3.HorizontalDivider()
                             Text(
-                                "设置为指定 Token（换机/重装后恢复原值，客户端无需改配置）",
+                                "تعيين Token محدد لاستعادة القيمة السابقة بعد تغيير الجهاز أو إعادة التثبيت، دون تعديل إعدادات العميل.",
                                 style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
                             )
                             var customToken by rememberSaveable { mutableStateOf("") }
@@ -702,8 +703,8 @@ private fun ProxySettingsDialog(
                                 OutlinedTextField(
                                     value = customToken,
                                     onValueChange = { customToken = it },
-                                    label = { Text("自定义 Token") },
-                                    placeholder = { Text("粘贴旧 Token") },
+                                    label = { Text("Token مخصص") },
+                                    placeholder = { Text("الصق Token السابق") },
                                     singleLine = true,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -715,10 +716,10 @@ private fun ProxySettingsDialog(
                                         }
                                     },
                                     enabled = McpTokenStore.TOKEN_PATTERN.matches(customToken.trim()),
-                                ) { Text("保存") }
+                                ) { Text("حفظ") }
                             }
                             Text(
-                                "重启与应用更新均不变；重置后立即生效，旧 Token 立即失效。",
+                                "يبقى Token ثابتًا بعد إعادة التشغيل والتحديث. يسري الجديد فورًا عند إعادة التعيين، ويُلغى القديم.",
                                 fontSize = 12.sp,
                                 color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -732,16 +733,16 @@ private fun ProxySettingsDialog(
     if (confirmResetToken) {
         AlertDialog(
             onDismissRequest = { confirmResetToken = false },
-            title = { Text("重置 MCP Token？") },
-            text = { Text("将生成新 Token 并立即生效，正在使用旧 Token 的客户端会全部失效，需要重新配置。") },
+            title = { Text("إعادة تعيين MCP Token؟") },
+            text = { Text("سيُنشأ Token جديد يسري فورًا. ستفقد جميع العملاء الذين يستخدمون Token القديم إمكانية الاتصال، ويجب إعادة إعدادهم.") },
             confirmButton = {
                 TextButton(onClick = {
                     onResetToken()
                     confirmResetToken = false
-                }) { Text("重置") }
+                }) { Text("إعادة تعيين") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmResetToken = false }) { Text("取消") }
+                TextButton(onClick = { confirmResetToken = false }) { Text("إلغاء") }
             },
         )
     }

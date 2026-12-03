@@ -12,6 +12,7 @@ import com.kenjc.pagekit.compress.LlmSettings
 import com.kenjc.pagekit.engine.LoadState
 import com.kenjc.pagekit.engine.SearchEngine
 import com.kenjc.pagekit.PageKitApp
+import com.kenjc.pagekit.ui.arabicErrorMessage
 import com.kenjc.pagekit.net.ProxyConfig
 import com.kenjc.pagekit.ui.screensaver.ScreensaverSettings
 import com.kenjc.pagekit.net.ProxySettings
@@ -157,9 +158,9 @@ class HomeViewModel(
             )
         }.onSuccess {
             _llmStatus.value = llmSettings.status()
-            llmConfigMessage.value = "配置已保存"
+            llmConfigMessage.value = "تم حفظ الإعدادات"
         }.onFailure {
-            llmConfigMessage.value = it.message ?: "配置无效"
+            llmConfigMessage.value = arabicErrorMessage(it.message ?: "الإعدادات غير صالحة")
         }
     }
 
@@ -228,7 +229,7 @@ class HomeViewModel(
                     url = loader.currentUrl(),
                     title = loader.webView.title ?: "",
                     intent = focusIntent?.takeIf { it.isNotBlank() },
-                    markdown = _extractState.value.markdown.ifBlank { "(尚未提取)" },
+                    markdown = _extractState.value.markdown.ifBlank { "(لم يُستخرج المحتوى بعد)" },
                     mode = _compressionMode.value,
                 )
                 else -> errOp("unknown op: $op")

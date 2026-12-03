@@ -43,7 +43,7 @@ private val CLOCK_ANCHORS = listOf(
 )
 
 private val TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm")
-private val DATE_FORMAT = DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINESE)
+private val DATE_FORMAT = DateTimeFormatter.ofPattern("EEEE، d MMMM", Locale.forLanguageTag("ar"))
 
 /**
  * 闲置屏保：近黑全屏遮罩 + 低亮度漂移时钟，防止长时间静止画面烧屏（AMOLED 尤甚）。

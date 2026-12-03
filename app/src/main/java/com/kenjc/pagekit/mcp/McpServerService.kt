@@ -61,7 +61,7 @@ class McpServerService : Service() {
                 "PageKit MCP",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Keeps the localhost MCP endpoint available"
+                description = "إبقاء نقطة اتصال MCP المحلية متاحة"
             },
         )
     }
@@ -81,11 +81,11 @@ class McpServerService : Service() {
         )
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
-            .setContentTitle("PageKit MCP 正在运行")
-            .setContentText("$bindHost:3000/mcp · 需 Bearer token 访问")
+            .setContentTitle("خدمة PageKit MCP قيد التشغيل")
+            .setContentText("$bindHost:3000/mcp · يتطلب Bearer Token")
             .setContentIntent(openIntent)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "停止", stopIntent).build())
+            .addAction(Notification.Action.Builder(null, "إيقاف", stopIntent).build())
             .build()
     }
 

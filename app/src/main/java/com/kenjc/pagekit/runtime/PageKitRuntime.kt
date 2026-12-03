@@ -190,7 +190,7 @@ class AndroidPageKitRuntime(
                 )
             }
         }
-        check(extracted.ok) { "页面主内容提取失败" }
+        check(extracted.ok) { "فشل استخراج المحتوى الرئيسي للصفحة" }
 
         val markdown = withContext(Dispatchers.Default) {
             HtmlToMarkdown.convert(extracted.contentHtml)
