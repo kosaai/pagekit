@@ -10,7 +10,7 @@ class PromptBuilderTest {
     fun `三段结构完整`() {
         val p = PromptBuilder.buildFullPrompt("https://a.com", "标题", null, "正文内容")
         assertTrue(p.contains("=== SYSTEM ==="))
-        assertTrue(p.contains("=== DEVELOPER（运行模式：raw） ==="))
+        assertTrue(p.contains("=== DEVELOPER (وضع التشغيل: raw) ==="))
         assertTrue(p.contains("=== USER ==="))
         // 顺序：SYSTEM → DEVELOPER → USER
         assertTrue(p.indexOf("=== SYSTEM ===") < p.indexOf("=== DEVELOPER"))
@@ -20,21 +20,21 @@ class PromptBuilderTest {
     @Test
     fun `无意图时填通用压缩`() {
         val p = PromptBuilder.buildFullPrompt("https://a.com", "t", "  ", "md")
-        assertTrue(p.contains("用户意图：通用压缩"))
+        assertTrue(p.contains("هدف المستخدم: ضغط عام"))
     }
 
     @Test
     fun `意图注入`() {
-        val p = PromptBuilder.buildFullPrompt("https://a.com", "t", "如何部署RTX5090", "md")
-        assertTrue(p.contains("用户意图：如何部署RTX5090"))
+        val p = PromptBuilder.buildFullPrompt("https://a.com", "t", "كيفية تشغيل RTX5090", "md")
+        assertTrue(p.contains("هدف المستخدم: كيفية تشغيل RTX5090"))
     }
 
     @Test
     fun `system 包含核心行为规则`() {
         val s = PromptBuilder.systemPrompt()
-        assertTrue(s.contains("信息压缩引擎"))
-        assertTrue(s.contains("不得改写"))
-        assertTrue(s.contains("不是回答用户问题"))
+        assertTrue(s.contains("محرك ضغط المعلومات"))
+        assertTrue(s.contains("دون إعادة صياغة"))
+        assertTrue(s.contains("ليست الإجابة عن أسئلة المستخدم"))
     }
 
     @Test
