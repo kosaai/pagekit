@@ -65,6 +65,19 @@ jobs:
           test -x "$apksigner"
           "$apksigner" verify --verbose --print-certs "$apk"
           version="$(awk -F= '$1 == "PAGEKIT_VERSION" { print $2 }' gradle.properties | tr -d '[:space:]')"
+          if [[ ! "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)([-+][0-9A-Za-z.+-]+)?$ ]]; then
+            echo "Invalid PAGEKIT_VERSION: $version" >&2
+            exit 1
+          fi
+          version_code=$((10#${BASH_REMATCH[1]} * 1000000 + 10#${BASH_REMATCH[2]} * 1000 + 10#${BASH_REMATCH[3]}))
+          aapt="$(dirname "$apksigner")/aapt"
+          test -x "$aapt"
+          badging="$("$aapt" dump badging "$apk")"
+          package_info="$(printf '%s\n' "$badging" | sed -n '/^package: /p')"
+          printf '%s\n' "$package_info"
+          [[ "$package_info" == *"name='com.kenjc.pagekit'"* ]]
+          [[ "$package_info" == *"versionCode='$version_code'"* ]]
+          [[ "$package_info" == *"versionName='$version'"* ]]
           mkdir -p dist
           name="PageKit-AR-RTL-v${version}-${GITHUB_SHA::7}.apk"
           cp "$apk" "dist/$name"
