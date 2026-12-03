@@ -2,11 +2,6 @@ package com.kenjc.pagekit.engine
 
 import android.webkit.WebView
 import java.net.URI
-import kotlin.coroutines.resume
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -27,9 +22,7 @@ data class SearchHit(
 /** 从已渲染的主流搜索结果页提取统一结果列表。 */
 class SearchResultExtractor {
     suspend fun extract(webView: WebView, engine: String, limit: Int): List<SearchHit> {
-        val raw = withContext(Dispatchers.Main.immediate) {
-            evalJs(webView, extractionScript(engine, limit)) ?: "[]"
-        }
+        val raw = evalJs(webView, extractionScript(engine, limit)) ?: "[]"
         return parse(raw, limit)
     }
 
@@ -47,15 +40,9 @@ class SearchResultExtractor {
     }.getOrDefault(false)
 
     private suspend fun evalJs(webView: WebView, script: String): String? =
-        withTimeout(10_000L) {
-            suspendCancellableCoroutine { cont ->
-                webView.evaluateJavascript(script) { result ->
-                    if (cont.isActive) {
-                        cont.resume(result?.takeUnless { it == "null" }?.let(::unquote))
-                    }
-                }
-            }
-        }
+        awaitJavaScriptResponse<String?> { callback ->
+            webView.evaluateJavascript(script) { result -> callback(result) }
+        }?.takeUnless { it == "null" }?.let(::unquote)
 
     private fun unquote(result: String): String = runCatching {
         JSONObject("{\"v\":$result}").opt("v")?.toString() ?: result

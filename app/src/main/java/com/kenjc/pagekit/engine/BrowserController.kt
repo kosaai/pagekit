@@ -2,12 +2,9 @@ package com.kenjc.pagekit.engine
 
 import android.webkit.WebView
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.coroutines.resume
 
 /**
  * 浏览器控制（PLAN.md M5）：
@@ -218,17 +215,9 @@ class BrowserController {
         "'" + s.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n").replace("\r", "") + "'"
 
     private suspend fun eval(webView: WebView, script: String): String? =
-        withTimeout(10_000L) {
-            withContext(Dispatchers.Main.immediate) {
-                suspendCancellableCoroutine { cont ->
-                    webView.evaluateJavascript(script) { result ->
-                        if (cont.isActive) {
-                            cont.resume(result?.takeUnless { it == "null" }?.let(::unquote))
-                        }
-                    }
-                }
-            }
-        }
+        awaitJavaScriptResponse<String?> { callback ->
+            webView.evaluateJavascript(script) { result -> callback(result) }
+        }?.takeUnless { it == "null" }?.let(::unquote)
 
     /** evaluateJavascript 对字符串返回值包一层 JSON 引号，此处解包 */
     private fun unquote(result: String): String = runCatching {

@@ -3,13 +3,10 @@ package com.kenjc.pagekit.engine
 import android.content.Context
 import android.webkit.WebView
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
-import kotlin.coroutines.resume
 
 /**
  * 主内容提取器（PLAN.md M3）：
@@ -36,9 +33,11 @@ class ContentExtractor(private val context: Context) {
     }
 
     /** 每次提取都注入：同 URL reload 也会创建全新的 JS document/global。 */
-    private fun ensureReadability(webView: WebView) {
+    private suspend fun ensureReadability(webView: WebView) {
         // 顶层 var 在全局作用域求值 → window.Readability；尾部 module.exports 分支在浏览器上下文自动跳过
-        webView.evaluateJavascript(readabilityJs, null)
+        awaitJavaScriptResponse<String?> { callback ->
+            webView.evaluateJavascript(readabilityJs) { result -> callback(result) }
+        }
     }
 
     suspend fun extract(webView: WebView, elementHidingRules: List<String> = emptyList()): Result {
@@ -61,15 +60,9 @@ class ContentExtractor(private val context: Context) {
     }
 
     private suspend fun evalJs(webView: WebView, script: String): String? =
-        withTimeout(10_000L) {
-            suspendCancellableCoroutine { cont ->
-                webView.evaluateJavascript(script) { result ->
-                    if (cont.isActive) {
-                        cont.resume(result?.takeUnless { it == "null" }?.let(::unquoteJsonString))
-                    }
-                }
-            }
-        }
+        awaitJavaScriptResponse<String?> { callback ->
+            webView.evaluateJavascript(script) { result -> callback(result) }
+        }?.takeUnless { it == "null" }?.let(::unquoteJsonString)
 
     private fun unquoteJsonString(result: String): String = runCatching {
         JSONObject("{\"v\":$result}").opt("v")?.toString() ?: result
