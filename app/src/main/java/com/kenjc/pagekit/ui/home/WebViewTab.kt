@@ -3,7 +3,10 @@ package com.kenjc.pagekit.ui.home
 import android.webkit.WebView
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.viewinterop.AndroidView
 
 /**
@@ -12,8 +15,12 @@ import androidx.compose.ui.viewinterop.AndroidView
  */
 @Composable
 fun WebViewTab(webView: WebView, modifier: Modifier = Modifier) {
-    AndroidView(
-        modifier = modifier.fillMaxSize(),
-        factory = { webView },
-    )
+    // Do not mirror website rendering or browser coordinates with the app chrome.
+    // The page itself keeps its own HTML/CSS text direction.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        AndroidView(
+            modifier = modifier.fillMaxSize(),
+            factory = { webView },
+        )
+    }
 }

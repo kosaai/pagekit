@@ -8,7 +8,10 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 
 @Composable
 fun PageKitTheme(
@@ -26,5 +29,8 @@ fun PageKitTheme(
         else -> lightColorScheme()
     }
 
-    MaterialTheme(colorScheme = colorScheme, content = content)
+    // The Arabic interface stays RTL regardless of the device language.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        MaterialTheme(colorScheme = colorScheme, content = content)
+    }
 }

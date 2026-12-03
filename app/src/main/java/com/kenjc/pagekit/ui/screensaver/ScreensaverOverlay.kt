@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -92,6 +93,7 @@ fun ScreensaverOverlay(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = now.format(TIME_FORMAT),
+                    style = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr),
                     fontSize = 56.sp,
                     color = Color.White.copy(alpha = 0.30f),
                 )

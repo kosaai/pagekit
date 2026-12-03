@@ -47,6 +47,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -58,6 +60,16 @@ import com.kenjc.pagekit.mcp.McpTokenStore
 
 /** 顶部视图 Tab，顺序与 PLAN.md 一致：网页 / Markdown / JSON / Prompt */
 private val VIEW_TABS = listOf("صفحة الويب", "Markdown", "JSON", "Prompt")
+
+/** Preserve the character order and cursor behaviour of technical values in RTL fields. */
+@Composable
+private fun technicalInputStyle() = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(
+    textDirection = TextDirection.Ltr,
+    textAlign = TextAlign.Left,
+)
+
+/** Isolate displayed technical fragments without altering clipboard or protocol values. */
+private fun ltrDisplay(value: String): String = "\u2066$value\u2069"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,7 +116,7 @@ fun HomeScreen(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text(if (activeSessionId != null) "PageKit · $activeSessionId" else "PageKit") },
+                title = { Text(activeSessionId?.let { "PageKit · ${ltrDisplay(it)}" } ?: "PageKit") },
                 actions = {
                     IconButton(onClick = onEnterScreensaver) {
                         Icon(Icons.Default.Lock, contentDescription = "تشغيل شاشة التوقف الآن")
@@ -130,6 +142,7 @@ fun HomeScreen(
             ) {
                 OutlinedTextField(
                     value = urlInput,
+                    textStyle = technicalInputStyle(),
                     onValueChange = { urlInput = it },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
@@ -171,6 +184,7 @@ fun HomeScreen(
                 if (compressionMode == "focus") {
                     OutlinedTextField(
                         value = focusIntent,
+                        textStyle = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.ContentOrRtl, textAlign = TextAlign.Start),
                         onValueChange = vm::setFocusIntent,
                         modifier = Modifier.weight(1f),
                         singleLine = true,
@@ -199,8 +213,8 @@ fun HomeScreen(
                 Text(
                     text = when (val s = loadState) {
                         is LoadState.Idle -> "أدخل URL ثم اضغط على تحميل"
-                        is LoadState.Loading -> "جارٍ التحميل… ${s.url}"
-                        is LoadState.Ready -> "جاهزة · ${s.elapsedMs}ms · ${s.title.ifBlank { s.url }}"
+                        is LoadState.Loading -> "جارٍ التحميل… ${ltrDisplay(s.url)}"
+                        is LoadState.Ready -> "جاهزة · ${ltrDisplay("${s.elapsedMs}ms")} · ${s.title.ifBlank { ltrDisplay(s.url) }}"
                         is LoadState.Failed -> "فشل التحميل: ${arabicErrorMessage(s.message)}"
                     },
                     maxLines = 1,
@@ -286,6 +300,7 @@ private fun JsonTab(state: ExtractUiState, modifier: Modifier = Modifier) {
         state = state,
         emptyHint = "تظهر بيانات JSON بعد الاستخراج؛ يملأ الوضع المختصر والمركّز الحقول الدلالية",
         text = { it.json.ifBlank { "(لم يكتمل إعداد البيانات)" } },
+        forceLtr = state.json.isNotBlank(),
         modifier = modifier,
     )
 }
@@ -327,6 +342,7 @@ private fun PromptTab(vm: HomeViewModel, state: ExtractUiState, modifier: Modifi
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = intent,
+                textStyle = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.ContentOrRtl, textAlign = TextAlign.Start),
                 onValueChange = vm::setFocusIntent,
                 modifier = Modifier.weight(1f),
                 singleLine = true,
@@ -338,6 +354,7 @@ private fun PromptTab(vm: HomeViewModel, state: ExtractUiState, modifier: Modifi
         Text("ضغط المحتوى المتوافق مع OpenAI", modifier = Modifier.padding(top = 16.dp))
         OutlinedTextField(
             value = endpoint,
+            textStyle = technicalInputStyle(),
             onValueChange = { endpoint = it },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
@@ -345,6 +362,7 @@ private fun PromptTab(vm: HomeViewModel, state: ExtractUiState, modifier: Modifi
         )
         OutlinedTextField(
             value = model,
+            textStyle = technicalInputStyle(),
             onValueChange = { model = it },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
@@ -352,6 +370,7 @@ private fun PromptTab(vm: HomeViewModel, state: ExtractUiState, modifier: Modifi
         )
         OutlinedTextField(
             value = apiKey,
+            textStyle = technicalInputStyle(),
             onValueChange = { apiKey = it },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
@@ -372,8 +391,12 @@ private fun PromptTab(vm: HomeViewModel, state: ExtractUiState, modifier: Modifi
         }
         Text(
             prompt.ifBlank { "بعد الاستخراج يمكنك تصدير Prompt الكامل بأقسامه الثلاثة" },
-            modifier = Modifier.padding(top = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             fontFamily = FontFamily.Monospace,
+            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium.copy(
+                textDirection = TextDirection.ContentOrRtl,
+                textAlign = TextAlign.Start,
+            ),
         )
     }
 }
@@ -384,6 +407,7 @@ private fun ResultPane(
     emptyHint: String,
     text: (ExtractUiState) -> String,
     modifier: Modifier = Modifier,
+    forceLtr: Boolean = false,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
@@ -425,7 +449,7 @@ private fun ResultPane(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "${state.title} · ${state.mode} · ${state.durationMs}ms",
+                    "${state.title} · ${ltrDisplay(state.mode)} · ${ltrDisplay("${state.durationMs}ms")}",
                     style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
                     modifier = Modifier.weight(1f),
                 )
@@ -434,8 +458,12 @@ private fun ResultPane(
             }
             Text(
                 content(),
-                modifier = Modifier.padding(top = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 fontFamily = FontFamily.Monospace,
+                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium.copy(
+                    textDirection = if (forceLtr) TextDirection.Ltr else TextDirection.ContentOrRtl,
+                    textAlign = if (forceLtr) TextAlign.Left else TextAlign.Start,
+                ),
             )
         }
     }
@@ -488,7 +516,15 @@ private fun BoxScope.ElementsPanel(vm: HomeViewModel) {
                             onClick = { eid?.let(vm::clickElement) },
                             enabled = eid != null,
                         ) {
-                            Text(line, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                line,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium.copy(
+                                    textDirection = TextDirection.Ltr,
+                                    textAlign = TextAlign.Left,
+                                ),
+                            )
                         }
                     }
                     if (elements.isEmpty()) {
@@ -570,6 +606,7 @@ private fun ProxySettingsDialog(
                             }
                             OutlinedTextField(
                                 value = host,
+                                textStyle = technicalInputStyle(),
                                 onValueChange = { host = it },
                                 label = { Text("عنوان الوكيل") },
                                 placeholder = { Text("مثل 127.0.0.1") },
@@ -579,6 +616,7 @@ private fun ProxySettingsDialog(
                             )
                             OutlinedTextField(
                                 value = port,
+                                textStyle = technicalInputStyle(),
                                 onValueChange = {
                                     port = it.filter { c -> c.isDigit() }
                                     portError = port.isNotBlank() && (port.toIntOrNull()?.let { p -> p !in 1..65535 } ?: true)
@@ -594,6 +632,7 @@ private fun ProxySettingsDialog(
                             )
                             OutlinedTextField(
                                 value = bypass,
+                                textStyle = technicalInputStyle(),
                                 onValueChange = { bypass = it },
                                 label = { Text("العناوين المستثناة من الوكيل") },
                                 placeholder = { Text("مثل localhost;10.0.0.0/8;*.local") },
@@ -639,6 +678,7 @@ private fun ProxySettingsDialog(
                             ) {
                                 androidx.compose.material3.OutlinedTextField(
                                     value = "$maxSessions",
+                                    textStyle = technicalInputStyle(),
                                     onValueChange = {},
                                     readOnly = true,
                                     label = { Text("عدد الجلسات المتزامنة") },
@@ -678,6 +718,7 @@ private fun ProxySettingsDialog(
                             // 单行等宽截断：任何屏宽都不撑破布局
                             Text(
                                 mcpToken,
+                                style = technicalInputStyle(),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
                                 maxLines = 1,
@@ -702,6 +743,7 @@ private fun ProxySettingsDialog(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 OutlinedTextField(
                                     value = customToken,
+                                    textStyle = technicalInputStyle(),
                                     onValueChange = { customToken = it },
                                     label = { Text("Token مخصص") },
                                     placeholder = { Text("الصق Token السابق") },
