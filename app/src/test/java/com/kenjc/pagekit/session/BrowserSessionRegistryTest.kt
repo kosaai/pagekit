@@ -11,6 +11,9 @@ import com.kenjc.pagekit.runtime.PageKitRuntime
 import com.kenjc.pagekit.runtime.RuntimePageResult
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -191,6 +194,69 @@ class BrowserSessionRegistryTest {
         assertTrue("list() 不应等待忙 session，实测 ${elapsed}ms", elapsed < 1_500)
         assertEquals(listOf(freeId), listed.map { it.sessionId })
         busy.cancel()
+    }
+
+    @Test
+    fun queuedSessionOperationDoesNotBlockOtherSessions() = runBlocking {
+        val registry = BrowserSessionRegistry(
+            profileId = "test",
+            processSlot = 0,
+            factory = BrowserSessionFactory {
+                BrowserSessionComponents(DefaultPageKitApi(FakeRuntime(AtomicInteger(), AtomicInteger())), {})
+            },
+        )
+        val busyId = registry.create("s0_0000000000000001").sessionId
+        val freeId = registry.create("s0_0000000000000002").sessionId
+        val release = CompletableDeferred<Unit>()
+        val busy = launch(start = CoroutineStart.UNDISPATCHED) {
+            registry.withApi(busyId) { release.await() }
+        }
+        val queued = launch(start = CoroutineStart.UNDISPATCHED) {
+            registry.withApi(busyId) { it.currentUrl() }
+        }
+        try {
+            withTimeout(1_000) {
+                assertEquals(listOf(freeId), registry.list().map { it.sessionId })
+                registry.withApi(freeId) { it.currentUrl() }
+            }
+        } finally {
+            release.complete(Unit)
+            busy.cancelAndJoin()
+            queued.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun cancelledPoolWaitLeavesRegistryUsable() = runBlocking {
+        val registry = BrowserSessionRegistry(
+            profileId = "test",
+            processSlot = 0,
+            initialMaxSessions = 1,
+            factory = BrowserSessionFactory {
+                BrowserSessionComponents(DefaultPageKitApi(FakeRuntime(AtomicInteger(), AtomicInteger())), {})
+            },
+        )
+        val id = registry.create("s0_0000000000000001").sessionId
+        val release = CompletableDeferred<Unit>()
+        val busy = launch(start = CoroutineStart.UNDISPATCHED) {
+            registry.withApi(id) { release.await() }
+        }
+        val queued = launch(start = CoroutineStart.UNDISPATCHED) {
+            registry.withAnyApi { it.currentUrl() }
+        }
+        try {
+            queued.cancelAndJoin()
+            release.complete(Unit)
+            busy.join()
+            withTimeout(1_000) {
+                assertEquals(id, registry.withAnyApi { it.currentUrl() }.first)
+                assertEquals(1, registry.list().size)
+            }
+        } finally {
+            release.complete(Unit)
+            busy.cancelAndJoin()
+            queued.cancelAndJoin()
+        }
     }
 
     private class FakeRuntime(

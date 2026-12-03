@@ -5,6 +5,7 @@ import android.webkit.WebView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
@@ -60,10 +61,12 @@ class ContentExtractor(private val context: Context) {
     }
 
     private suspend fun evalJs(webView: WebView, script: String): String? =
-        suspendCancellableCoroutine { cont ->
-            webView.evaluateJavascript(script) { result ->
-                if (cont.isActive) {
-                    cont.resume(result?.takeUnless { it == "null" }?.let(::unquoteJsonString))
+        withTimeout(10_000L) {
+            suspendCancellableCoroutine { cont ->
+                webView.evaluateJavascript(script) { result ->
+                    if (cont.isActive) {
+                        cont.resume(result?.takeUnless { it == "null" }?.let(::unquoteJsonString))
+                    }
                 }
             }
         }

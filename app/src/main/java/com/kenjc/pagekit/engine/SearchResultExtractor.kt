@@ -6,6 +6,7 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -46,10 +47,12 @@ class SearchResultExtractor {
     }.getOrDefault(false)
 
     private suspend fun evalJs(webView: WebView, script: String): String? =
-        suspendCancellableCoroutine { cont ->
-            webView.evaluateJavascript(script) { result ->
-                if (cont.isActive) {
-                    cont.resume(result?.takeUnless { it == "null" }?.let(::unquote))
+        withTimeout(10_000L) {
+            suspendCancellableCoroutine { cont ->
+                webView.evaluateJavascript(script) { result ->
+                    if (cont.isActive) {
+                        cont.resume(result?.takeUnless { it == "null" }?.let(::unquote))
+                    }
                 }
             }
         }

@@ -113,11 +113,8 @@ class BrowserSessionRegistry(
     }
 
     suspend fun list(): List<SessionInfo> {
-        // 先在注册表锁内快照，再在锁外尝试取操作锁：保持「注册表锁 → 操作锁」的加锁顺序。
-        // 旧实现反过来（先注册表锁拿到 Entry、放锁后再 lock 操作锁），但会在持锁期间被
-        // closeIdle/close/shrinkToLimit 抢占并释放该 Mutex，随后 mutex.unlock() 抛
-        // IllegalStateException，而 closeIdle 又握着操作锁等注册表锁 → AB-BA 互相卡死。
-        // 拿不到操作锁说明该 session 正忙，本次跳过（与 closeIdle 一致，不做阻塞等待）。
+        // Snapshot under the registry lock; never wait for an operation lease while holding it.
+        // Skip busy sessions rather than blocking unrelated operations.
         val snapshot = registryMutex.withLock { entries.entries.map { it.key to it.value } }
         return buildList {
             for ((id, entry) in snapshot) {
@@ -183,23 +180,21 @@ class BrowserSessionRegistry(
 
     suspend fun <T> withApi(sessionId: String, block: suspend (DefaultPageKitApi) -> T): T {
         val entry = if (sessionId == DEFAULT_SESSION_ID) {
-            val e = ensureDefault()
-            e.operationMutex.lock()
-            e
+            ensureDefault()
         } else {
             registryMutex.withLock {
-                val found = entries[sessionId] ?: error("unknown session_id: $sessionId")
-                // 在注册表锁内取得 operation lease，避免 close 在查找与执行之间销毁 WebView。
-                found.operationMutex.lock()
-                found
+                entries[sessionId] ?: error("unknown session_id: $sessionId")
             }
         }
-        return try {
-            entry.lastAccessEpochMs = System.currentTimeMillis()
+        // Never suspend on an operation lock while holding registryMutex.
+        // Revalidate after acquiring the lease: a concurrent close may have removed it.
+        return entry.operationMutex.withLock {
+            registryMutex.withLock {
+                check(entries[sessionId] === entry) { "session closed: $sessionId" }
+                entry.lastAccessEpochMs = System.currentTimeMillis()
+            }
             publishActive(sessionId, entry)
             block(entry.components.api)
-        } finally {
-            entry.operationMutex.unlock()
         }
     }
 
@@ -227,48 +222,25 @@ class BrowserSessionRegistry(
      * 返回 (session_id, 结果)，session_id 用于回显给调用方做后续固定路由。
      */
     suspend fun <T> withAnyApi(block: suspend (DefaultPageKitApi) -> T): Pair<String, T> {
-        var existing = registryMutex.withLock {
-            entries.values
-                .filter { !it.isDefault }
-                .sortedBy { it.lastAccessEpochMs }
-                .firstOrNull { it.operationMutex.tryLock() }
-                ?: entries.values
-                    .filter { !it.isDefault }
-                    .minByOrNull { it.lastAccessEpochMs }
-                    ?.let { pick ->
-                        registryMutex.unlock()
-                        pick.operationMutex.lock()
-                        registryMutex.lock()
-                        pick
-                    }
-        }
-        if (existing == null) {
-            val sid = newSessionId(processSlot)
-            existing = createInternal(sid)
-            existing.operationMutex.lock()
-        }
-        val sid = registryMutex.withLock { sessionId(existing) }
-        return try {
-            existing.lastAccessEpochMs = System.currentTimeMillis()
-            publishActive(sid, existing)
-            sid to block(existing.components.api)
-        } finally {
-            existing.operationMutex.unlock()
-        }
-    }
-
-    /** 创建非默认 session（不走公开 create 的两段式淘汰，专供内部池使用）。 */
-    private suspend fun createInternal(sessionId: String): Entry {
-        val components = factory.create(sessionId)
-        val now = System.currentTimeMillis()
-        val entry = Entry(components, now, now, isDefault = false)
-        registryMutex.withLock {
-            require(entries.size < maxSessions) {
-                "profile $profileId reached the $maxSessions session limit"
+        val sid = registryMutex.withLock {
+            val pool = entries.entries.filter { !it.value.isDefault }
+            val idle = pool.filter { !it.value.operationMutex.isLocked }
+                .minByOrNull { it.value.lastAccessEpochMs }
+            when {
+                idle != null -> idle.key
+                entries.size < maxSessions -> {
+                    val id = newSessionId(processSlot)
+                    val components = factory.create(id)
+                    val now = System.currentTimeMillis()
+                    entries[id] = Entry(components, now, now, isDefault = false)
+                    id
+                }
+                else -> pool.minByOrNull { it.value.lastAccessEpochMs }?.key
+                    ?: error("profile $profileId has no available pool session")
             }
-            entries[sessionId] = entry
         }
-        return entry
+        // withApi owns the lease and releases it on success, failure and cancellation.
+        return sid to withApi(sid, block)
     }
 
     /**
@@ -336,10 +308,6 @@ class BrowserSessionRegistry(
                 runCatching { closeIdle(idleMs) }
             }
         }
-
-    private fun sessionId(entry: Entry): String =
-        entries.entries.firstOrNull { it.value === entry }?.key
-            ?: error("session entry not registered")
 
     private fun Entry.info(sessionId: String, url: String = "") = SessionInfo(
         sessionId = sessionId,

@@ -4,6 +4,7 @@ import android.webkit.WebView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.coroutines.resume
@@ -217,11 +218,13 @@ class BrowserController {
         "'" + s.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n").replace("\r", "") + "'"
 
     private suspend fun eval(webView: WebView, script: String): String? =
-        withContext(Dispatchers.Main.immediate) {
-            suspendCancellableCoroutine { cont ->
-                webView.evaluateJavascript(script) { result ->
-                    if (cont.isActive) {
-                        cont.resume(result?.takeUnless { it == "null" }?.let(::unquote))
+        withTimeout(10_000L) {
+            withContext(Dispatchers.Main.immediate) {
+                suspendCancellableCoroutine { cont ->
+                    webView.evaluateJavascript(script) { result ->
+                        if (cont.isActive) {
+                            cont.resume(result?.takeUnless { it == "null" }?.let(::unquote))
+                        }
                     }
                 }
             }

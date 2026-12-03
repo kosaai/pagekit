@@ -20,6 +20,8 @@ import com.kenjc.pagekit.api.dto.PendingDownload
 import com.kenjc.pagekit.download.pendingDownloadOf
 import com.kenjc.pagekit.engine.adblock.AdBlocker
 import com.kenjc.pagekit.engine.adblock.NoopAdBlocker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -254,15 +256,25 @@ class WebPageLoader(
      * 导航并等待终态（Ready/Failed）。与 [loadUrl] 的区别：返回是否成功及目标 URL，
      * 供 navigate/back 类工具反馈真实结果（含重定向后的最终地址）。
      */
-    suspend fun navigateAwait(rawUrl: String, timeoutMs: Long = LOAD_TIMEOUT_MS): Pair<Boolean, String> {
-        mainHandler.post { loadUrl(rawUrl) }
+    suspend fun navigateAwait(rawUrl: String, timeoutMs: Long = 30_000L): Pair<Boolean, String> {
+        // Start on the main thread before observing state; otherwise the previous Ready
+        // value can be returned before the posted loadUrl actually runs.
         val terminal = withTimeoutOrNull(timeoutMs) {
-            state.first { it !is LoadState.Loading }
+            withContext(Dispatchers.Main.immediate) {
+                loadUrl(rawUrl)
+                state.first { it is LoadState.Ready || it is LoadState.Failed }
+            }
         }
         return when (terminal) {
             is LoadState.Ready -> true to terminal.url
             is LoadState.Failed -> false to terminal.url
-            else -> false to currentUrl() // 超时仍 Loading
+            else -> withContext(Dispatchers.Main.immediate) {
+                val url = (state.value as? LoadState.Loading)?.url ?: currentUrl()
+                cancelTimers()
+                state.value = LoadState.Failed(url, "Navigation timed out")
+                webView.stopLoading()
+                false to url
+            }
         }
     }
 
