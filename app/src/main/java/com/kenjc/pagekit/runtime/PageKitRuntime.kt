@@ -255,8 +255,10 @@ class AndroidPageKitRuntime(
         return controller.scroll(loader.webView, dx, dy)
     }
     override suspend fun annotate(on: Boolean): String = controller.annotate(loader.webView, on)
-    override suspend fun title(): String = controller.title(loader.webView)
-    override suspend fun inspect(elementId: String): String = controller.inspect(loader.webView, elementId)
+    override suspend fun title(): String =
+        readCurrentDocument { controller.title(loader.webView) }
+    override suspend fun inspect(elementId: String): String =
+        readCurrentDocument { controller.inspect(loader.webView, elementId) }
     override suspend fun armSubmitHook(): String {
         invalidateResultCache()
         return controller.armSubmitHook(loader.webView)

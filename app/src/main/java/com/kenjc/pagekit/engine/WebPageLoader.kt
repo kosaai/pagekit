@@ -253,7 +253,10 @@ class WebPageLoader(
     internal fun readyDocumentStamp(): DocumentStamp? {
         val ready = state.value as? LoadState.Ready ?: return null
         val url = webView.url ?: return null
-        if (url != ready.url || !freshness.accepts(freshness.revision, url)) return null
+        // SPA history changes can update the URL without a main-frame reload.
+        // Keep the completed document revision, but include the live URL in the
+        // stamp so a route change invalidates snapshots and cached extraction.
+        if (!freshness.accepts(freshness.revision, ready.url)) return null
         return DocumentStamp(freshness.revision, url)
     }
 
