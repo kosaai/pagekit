@@ -24,7 +24,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayInputStream
 import java.util.ArrayDeque
 
@@ -41,7 +40,7 @@ sealed interface LoadState {
  *
  * - WebView 由本类在主线程创建并配置；default Session 的实例由「网页」Tab 展示
  * - 空闲判定：progress==100 + document.readyState=="complete" + 静默 800ms
- * - 超时：20s；主资源加载错误即 Failed
+ * - Navigation timeout: 30s; main-frame load errors also fail navigation.
  * - 请求级广告拦截挂点：shouldInterceptRequest → [adBlocker]
  */
 class WebPageLoader(
@@ -50,7 +49,6 @@ class WebPageLoader(
 ) {
     companion object {
         private const val QUIET_AFTER_COMPLETE_MS = 800L
-        private const val LOAD_TIMEOUT_MS = 60_000L
         private const val READINESS_DEBOUNCE_MS = 200L
         private const val READINESS_MAX_RETRIES = 5  // 5×200ms=1s，超过后 onPageFinished 已触发即视为就绪
         private const val DEFAULT_VIEWPORT_WIDTH = 1080
@@ -64,6 +62,8 @@ class WebPageLoader(
     private var readinessRetryCount = 0
     private var readinessRunnable: Runnable? = null
     private var timeoutRunnable: Runnable? = null
+    private var activeNavigation: Any? = null
+    private var readinessGeneration = 0L
 
     val state = MutableStateFlow<LoadState>(LoadState.Idle)
     val canGoBack = MutableStateFlow(false)
@@ -133,17 +133,23 @@ class WebPageLoader(
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-            loadStartAt = SystemClock.elapsedRealtime()
+            // Redirects share the existing deadline instead of extending it.
+            if (state.value !is LoadState.Loading || timeoutRunnable == null) {
+                activeNavigation = Any()
+                loadStartAt = SystemClock.elapsedRealtime()
+                cancelTimers()
+                scheduleTimeout()
+            } else {
+                cancelReadiness()
+            }
             lastProgress = 0
             readinessRetryCount = 0
-            cancelTimers()
-            scheduleTimeout()
             state.value = LoadState.Loading(url)
         }
 
         override fun onPageFinished(view: WebView, url: String) {
             canGoBack.value = view.canGoBack()
-            scheduleReadinessCheck()
+            if (state.value is LoadState.Loading && url == view.url) scheduleReadinessCheck()
         }
 
         override fun onReceivedError(
@@ -151,7 +157,7 @@ class WebPageLoader(
             request: WebResourceRequest,
             error: WebResourceError,
         ) {
-            if (request.isForMainFrame) {
+            if (request.isForMainFrame && state.value is LoadState.Loading) {
                 cancelTimers()
                 state.value = LoadState.Failed(
                     url = request.url.toString(),
@@ -167,44 +173,49 @@ class WebPageLoader(
      * onPageFinished 后轮询 readyState，complete 后静默 800ms → Ready。
      */
     private fun scheduleReadinessCheck() {
+        if (state.value !is LoadState.Loading) return
         readinessRunnable?.let { mainHandler.removeCallbacks(it) }
+        val generation = ++readinessGeneration
+        fun stillCurrent() = generation == readinessGeneration && state.value is LoadState.Loading
         readinessRunnable = Runnable {
             readinessRunnable = null
-            webView.evaluateJavascript("document.readyState") { result ->
-                when {
-                    result == "\"complete\"" ->
+            if (!stillCurrent()) return@Runnable
+            webView.evaluateJavascript("document.readyState") callback@{ result ->
+                if (!stillCurrent()) return@callback
+                if (result == "\"complete\"") {
+                    mainHandler.postDelayed(
+                        { if (stillCurrent()) markReady() },
+                        QUIET_AFTER_COMPLETE_MS,
+                    )
+                } else {
+                    readinessRetryCount++
+                    if (readinessRetryCount >= READINESS_MAX_RETRIES) {
+                        markReady()
+                    } else {
                         mainHandler.postDelayed(
-                            { if (state.value is LoadState.Loading) markReady() },
-                            QUIET_AFTER_COMPLETE_MS,
+                            { if (stillCurrent()) scheduleReadinessCheck() },
+                            READINESS_DEBOUNCE_MS,
                         )
-
-                    state.value is LoadState.Loading -> {
-                        readinessRetryCount++
-                        if (readinessRetryCount >= READINESS_MAX_RETRIES) {
-                            // readyState 长时间无法 complete（沙盒页面如 raw.githubusercontent.com
-                            // 的 text/plain 内容，JS evaluate 返回 null）。onPageFinished 已触发，
-                            // 主内容已加载，直接标记就绪。
-                            markReady()
-                        } else {
-                            // readyState 尚未 complete（仍在执行 JS），继续轮询
-                            mainHandler.postDelayed(
-                                { scheduleReadinessCheck() },
-                                READINESS_DEBOUNCE_MS,
-                            )
-                        }
                     }
                 }
             }
         }.also { mainHandler.postDelayed(it, READINESS_DEBOUNCE_MS) }
     }
 
-    private fun scheduleTimeout() {
+    private fun scheduleTimeout(timeoutMs: Long = NAVIGATION_TIMEOUT_MS) {
         timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        val attempt = activeNavigation
         timeoutRunnable = Runnable {
-            if (state.value is LoadState.Loading) {
-                state.value = LoadState.Failed(currentUrl(), "加载超时（20s）")
-            }
-        }.also { mainHandler.postDelayed(it, LOAD_TIMEOUT_MS) }
+            if (activeNavigation === attempt) abortNavigation(attempt, "Navigation timed out")
+        }.also { mainHandler.postDelayed(it, timeoutMs) }
+    }
+
+    private fun abortNavigation(attempt: Any?, message: String) {
+        if (activeNavigation !== attempt) return
+        val loading = state.value as? LoadState.Loading ?: return
+        cancelTimers()
+        state.value = LoadState.Failed(loading.url, message)
+        webView.stopLoading()
     }
 
     private fun markReady() {
@@ -220,9 +231,14 @@ class WebPageLoader(
         canGoBack.value = webView.canGoBack()
     }
 
-    private fun cancelTimers() {
+    private fun cancelReadiness() {
+        readinessGeneration++
         readinessRunnable?.let { mainHandler.removeCallbacks(it) }
         readinessRunnable = null
+    }
+
+    private fun cancelTimers() {
+        cancelReadiness()
         timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
         timeoutRunnable = null
     }
@@ -230,51 +246,47 @@ class WebPageLoader(
     fun currentUrl(): String = webView.url ?: ""
 
     /** 加载 URL（主线程调用；自动补全 https://，放行 file:///about:） */
-    fun loadUrl(rawUrl: String) {
+    fun loadUrl(rawUrl: String) = startNavigation(rawUrl, Any(), NAVIGATION_TIMEOUT_MS)
+
+    private fun startNavigation(rawUrl: String, attempt: Any, timeoutMs: Long) {
         val t = rawUrl.trim()
         val url = when {
             t.startsWith("http", ignoreCase = true) ||
                 t.startsWith("file://") ||
                 t.startsWith("about:") ||
                 t.startsWith("data:") -> t
-
             else -> "https://$t"
         }
-        // 同步切换到 Loading，令 suspend API 可以无竞态地等待本次导航的终态。
-        // 同一 URL 重复加载时不重建状态对象（UI 直接点两次「加载」的场景），
-        // 但仍要为本次导航重挂超时定时器，否则上一次的定时器会在中途把状态打成 Failed。
-        val current = state.value
-        if (current !is LoadState.Loading || current.url != url) {
-            state.value = LoadState.Loading(url)
-        } else {
-            scheduleTimeout()
-        }
+        cancelTimers()
+        activeNavigation = attempt
+        loadStartAt = SystemClock.elapsedRealtime()
+        readinessRetryCount = 0
+        state.value = LoadState.Loading(url)
+        scheduleTimeout(timeoutMs)
         webView.loadUrl(url)
     }
 
-    /**
-     * 导航并等待终态（Ready/Failed）。与 [loadUrl] 的区别：返回是否成功及目标 URL，
-     * 供 navigate/back 类工具反馈真实结果（含重定向后的最终地址）。
-     */
-    suspend fun navigateAwait(rawUrl: String, timeoutMs: Long = 30_000L): Pair<Boolean, String> {
-        // Start on the main thread before observing state; otherwise the previous Ready
-        // value can be returned before the posted loadUrl actually runs.
-        val terminal = withTimeoutOrNull(timeoutMs) {
-            withContext(Dispatchers.Main.immediate) {
-                loadUrl(rawUrl)
-                state.first { it is LoadState.Ready || it is LoadState.Failed }
-            }
-        }
+    /** The same 30s deadline applies to direct navigation, fetch and search. */
+    suspend fun navigateAwait(rawUrl: String, timeoutMs: Long = NAVIGATION_TIMEOUT_MS): Pair<Boolean, String> {
+        val attempt = Any()
+        val terminal = awaitNavigationDeadline(
+            timeoutMs = timeoutMs,
+            start = {
+                withContext(Dispatchers.Main.immediate) {
+                    startNavigation(rawUrl, attempt, timeoutMs)
+                }
+            },
+            awaitTerminal = { state.first { it is LoadState.Ready || it is LoadState.Failed } },
+            onAborted = {
+                // Do not wait on a stalled Android main thread to release the caller.
+                // The identity check prevents delayed cleanup from stopping a newer load.
+                mainHandler.post { abortNavigation(attempt, "Navigation timed out or cancelled") }
+            },
+        )
         return when (terminal) {
             is LoadState.Ready -> true to terminal.url
             is LoadState.Failed -> false to terminal.url
-            else -> withContext(Dispatchers.Main.immediate) {
-                val url = (state.value as? LoadState.Loading)?.url ?: currentUrl()
-                cancelTimers()
-                state.value = LoadState.Failed(url, "Navigation timed out")
-                webView.stopLoading()
-                false to url
-            }
+            else -> false to rawUrl
         }
     }
 
