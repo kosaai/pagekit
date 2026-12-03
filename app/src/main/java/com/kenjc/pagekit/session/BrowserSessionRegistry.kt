@@ -140,8 +140,8 @@ class BrowserSessionRegistry(
     suspend fun close(sessionId: String): Boolean {
         require(sessionId != DEFAULT_SESSION_ID) { "the default UI session cannot be closed" }
         val entry = registryMutex.withLock { entries.remove(sessionId) } ?: return false
-        entry.operationMutex.withLock {
-            entry.components.destroy()
+        withContext(NonCancellable) {
+            entry.operationMutex.withLock { entry.components.destroy() }
         }
         return true
     }
@@ -182,10 +182,16 @@ class BrowserSessionRegistry(
                 removable.keys.forEach(entries::remove)
             }
         }
-        closing.values.forEach { entry ->
-            entry.operationMutex.withLock {
-                entry.components.destroy()
+        withContext(NonCancellable) {
+            var failure: Throwable? = null
+            for (entry in closing.values) {
+                try {
+                    entry.operationMutex.withLock { entry.components.destroy() }
+                } catch (error: Throwable) {
+                    if (failure == null) failure = error
+                }
             }
+            failure?.let { throw it }
         }
     }
 
@@ -299,13 +305,7 @@ class BrowserSessionRegistry(
                 }
             }
         }
-        victims.forEach { entry ->
-            try {
-                entry.components.destroy()
-            } finally {
-                entry.operationMutex.unlock()
-            }
-        }
+        destroyReserved(victims)
     }
 
     /**
@@ -328,13 +328,24 @@ class BrowserSessionRegistry(
                 entry
             }
         }
-        victims.forEach { entry ->
+        destroyReserved(victims)
+    }
+
+    // Each victim has already been removed and its operation lock reserved.
+    // Finish all cleanup even if a destroy fails or the caller is cancelled.
+    private suspend fun destroyReserved(victims: List<Entry>) = withContext(NonCancellable) {
+        var failure: Throwable? = null
+        for (entry in victims) {
             try {
                 entry.components.destroy()
+            } catch (error: Throwable) {
+                if (failure == null) failure = error
             } finally {
                 entry.operationMutex.unlock()
             }
         }
+        failure?.let { throw it }
+        Unit
     }
 
     /** 周期性空闲回收入口；由拥有者（gateway/应用）以固定间隔调用。 */

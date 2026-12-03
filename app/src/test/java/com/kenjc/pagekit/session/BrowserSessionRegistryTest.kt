@@ -320,6 +320,36 @@ class BrowserSessionRegistryTest {
         assertEquals(listOf(id), registry.list().map { it.sessionId })
     }
 
+    @Test
+    fun shrinkCleansAllReservedSessionsEvenWhenDestroyFails() = runBlocking {
+        val attempted = AtomicInteger()
+        val registry = BrowserSessionRegistry(
+            profileId = "test",
+            processSlot = 0,
+            initialMaxSessions = 3,
+            factory = BrowserSessionFactory {
+                BrowserSessionComponents(
+                    DefaultPageKitApi(FakeRuntime(AtomicInteger(), AtomicInteger())),
+                    destroy = {
+                        if (attempted.incrementAndGet() == 1) error("test destroy failure")
+                    },
+                )
+            },
+        )
+        repeat(3) { registry.create("s0_" + "%016x".format(it + 1)) }
+        registry.maxSessions = 1
+        try {
+            registry.shrinkToLimit()
+            error("expected destroy failure")
+        } catch (error: IllegalStateException) {
+            assertEquals("test destroy failure", error.message)
+        }
+        assertEquals(2, attempted.get())
+        assertEquals(1, registry.list().size)
+        withTimeout(1_000) { registry.withAnyApi { it.currentUrl() } }
+        Unit
+    }
+
     private class FakeRuntime(
         private val concurrent: AtomicInteger,
         private val maxConcurrent: AtomicInteger,
