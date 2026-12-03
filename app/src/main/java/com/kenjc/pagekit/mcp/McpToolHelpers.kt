@@ -3,6 +3,10 @@ package com.kenjc.pagekit.mcp
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -26,7 +30,11 @@ internal object McpToolHelpers {
             isError = false,
             structuredContent = structured,
         )
-    } catch (error: Throwable) {
+    } catch (error: Exception) {
+        // A cancelled MCP request must stay cancelled. A timeout created inside
+        // a tool can still be returned as a tool error if its caller is active.
+        currentCoroutineContext().ensureActive()
+        if (error is CancellationException && error !is TimeoutCancellationException) throw error
         CallToolResult(
             content = listOf(TextContent(text = error.message ?: error::class.java.simpleName)),
             isError = true,

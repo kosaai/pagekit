@@ -11,6 +11,7 @@ import com.kenjc.pagekit.runtime.PageKitRuntime
 import com.kenjc.pagekit.runtime.RuntimePageResult
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
@@ -348,6 +349,64 @@ class BrowserSessionRegistryTest {
         assertEquals(1, registry.list().size)
         withTimeout(1_000) { registry.withAnyApi { it.currentUrl() } }
         Unit
+    }
+
+    @Test
+    fun cancelledRunningOperationReleasesBothSessionLocks() = runBlocking {
+        val registry = BrowserSessionRegistry(
+            profileId = "test",
+            processSlot = 0,
+            factory = BrowserSessionFactory {
+                BrowserSessionComponents(
+                    DefaultPageKitApi(FakeRuntime(AtomicInteger(), AtomicInteger(), fetchDelayMs = 60_000)),
+                    destroy = {},
+                )
+            },
+        )
+        val id = registry.create("s0_0000000000000001").sessionId
+        val entered = CompletableDeferred<Unit>()
+        val running = launch(start = CoroutineStart.UNDISPATCHED) {
+            registry.withApi(id) {
+                entered.complete(Unit)
+                it.fetch(FetchRequest("https://slow.example"))
+            }
+        }
+        try {
+            entered.await()
+            withTimeout(1_000) { running.cancelAndJoin() }
+            withTimeout(1_000) {
+                registry.withApi(id) { it.currentUrl() }
+                assertEquals(listOf(id), registry.list().map { it.sessionId })
+            }
+        } finally {
+            running.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun failedAndCancelledAutoOperationsReleaseReservedLease() = runBlocking {
+        val registry = BrowserSessionRegistry(
+            profileId = "test",
+            processSlot = 0,
+            initialMaxSessions = 1,
+            factory = BrowserSessionFactory {
+                BrowserSessionComponents(DefaultPageKitApi(FakeRuntime(AtomicInteger(), AtomicInteger())), {})
+            },
+        )
+        val id = registry.create("s0_0000000000000001").sessionId
+        val running = launch(start = CoroutineStart.UNDISPATCHED) {
+            registry.withAnyApi { awaitCancellation() }
+        }
+        withTimeout(1_000) { running.cancelAndJoin() }
+        withTimeout(1_000) {
+            try {
+                registry.withAnyApi<Unit> { error("test operation failure") }
+                error("expected operation failure")
+            } catch (error: IllegalStateException) {
+                assertEquals("test operation failure", error.message)
+            }
+            assertEquals(id, registry.withAnyApi { it.currentUrl() }.first)
+        }
     }
 
     private class FakeRuntime(

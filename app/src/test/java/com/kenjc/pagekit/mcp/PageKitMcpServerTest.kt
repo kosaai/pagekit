@@ -17,7 +17,14 @@ import com.kenjc.pagekit.session.SingleSessionGateway
 import io.modelcontextprotocol.kotlin.sdk.client.Client
 import io.modelcontextprotocol.kotlin.sdk.testing.ChannelTransport
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -156,6 +163,35 @@ class PageKitMcpServerTest {
 
         client.close()
         server.close()
+    }
+
+    @Test
+    fun toolCancellationIsNotConvertedToNormalResponse() = runBlocking {
+        var returned = false
+        val running = launch(start = CoroutineStart.UNDISPATCHED) {
+            McpToolHelpers.toolResult { awaitCancellation() }
+            returned = true
+        }
+        withTimeout(1_000) { running.cancelAndJoin() }
+        assertFalse(returned)
+        try {
+            McpToolHelpers.toolResult { throw CancellationException("cancelled request") }
+            error("expected cancellation")
+        } catch (_: CancellationException) {
+            // Cancellation must propagate.
+        }
+    }
+
+    @Test
+    fun toolLocalTimeoutAndFailureRemainErrorsAndNextCallWorks() = runBlocking {
+        val timedOut = McpToolHelpers.toolResult {
+            withTimeout(20) { awaitCancellation() }
+        }
+        assertTrue(timedOut.isError == true)
+        val failed = McpToolHelpers.toolResult { error("test failure") }
+        assertTrue(failed.isError == true)
+        val next = McpToolHelpers.toolResult { buildJsonObject {} }
+        assertFalse(next.isError == true)
     }
 
     private class FakeRuntime : PageKitRuntime {
