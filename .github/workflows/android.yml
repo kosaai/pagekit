@@ -1,12 +1,12 @@
 name: Android CI
 
+# Reserve upstream release CI for version tags and pull requests.
+# Use Build PageKit APK for manual builds of main.
 on:
   push:
-    branches: ["**"]
     tags: ["v*"]
   pull_request:
     branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -59,7 +59,7 @@ jobs:
           echo "release_artifact=PageKit-v${version}-release" >> "$GITHUB_OUTPUT"
 
       - name: Run unit tests and build debug APK
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+        run: bash scripts/gradle-ci-retry.sh :app:testDebugUnitTest :app:assembleDebug
 
       - name: Stage versioned APK
         shell: bash
@@ -107,7 +107,7 @@ jobs:
           PAGEKIT_KEYSTORE_PASSWORD: ${{ secrets.PAGEKIT_KEYSTORE_PASSWORD }}
           PAGEKIT_KEY_ALIAS: ${{ secrets.PAGEKIT_KEY_ALIAS }}
           PAGEKIT_KEY_PASSWORD: ${{ secrets.PAGEKIT_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+        run: bash scripts/gradle-ci-retry.sh :app:assembleRelease
 
       - name: Verify and stage release APK
         if: github.event_name != 'pull_request'

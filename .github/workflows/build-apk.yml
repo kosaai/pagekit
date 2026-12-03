@@ -28,6 +28,8 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
 
       - name: Check Android SDK
         shell: bash
@@ -37,7 +39,7 @@ jobs:
           chmod +x gradlew
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+        run: bash scripts/gradle-ci-retry.sh :app:testDebugUnitTest
 
       - name: Upload unit test reports
         if: always()
@@ -51,7 +53,7 @@ jobs:
           retention-days: 14
 
       - name: Build installable debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+        run: bash scripts/gradle-ci-retry.sh :app:assembleDebug
 
       - name: Verify APK signature and prepare artifact
         shell: bash
