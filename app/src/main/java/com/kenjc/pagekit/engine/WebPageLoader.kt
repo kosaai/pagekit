@@ -58,12 +58,12 @@ class WebPageLoader(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var loadStartAt = 0L
-    private var lastProgress = 0
     private var readinessRetryCount = 0
     private var readinessRunnable: Runnable? = null
     private var timeoutRunnable: Runnable? = null
     private var activeNavigation: Any? = null
     private var readinessGeneration = 0L
+    private val freshness = NavigationFreshness()
 
     val state = MutableStateFlow<LoadState>(LoadState.Idle)
     val canGoBack = MutableStateFlow(false)
@@ -98,12 +98,7 @@ class WebPageLoader(
                     while (pendingDownloads.size > MAX_PENDING_DOWNLOADS) pendingDownloads.removeFirst()
                 }
             })
-            webChromeClient = object : WebChromeClient() {
-                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                    lastProgress = newProgress
-                    if (newProgress >= 100) scheduleReadinessCheck()
-                }
-            }
+            webChromeClient = WebChromeClient()
             // 离屏 Session 也需要稳定 viewport；挂到 UI 后 Compose 会按实际尺寸重新布局。
             measure(
                 View.MeasureSpec.makeMeasureSpec(DEFAULT_VIEWPORT_WIDTH, View.MeasureSpec.EXACTLY),
@@ -142,14 +137,16 @@ class WebPageLoader(
             } else {
                 cancelReadiness()
             }
-            lastProgress = 0
+            freshness.started(url)
             readinessRetryCount = 0
             state.value = LoadState.Loading(url)
         }
 
         override fun onPageFinished(view: WebView, url: String) {
             canGoBack.value = view.canGoBack()
-            if (state.value is LoadState.Loading && url == view.url) scheduleReadinessCheck()
+            if (state.value is LoadState.Loading && freshness.finished(url, view.url)) {
+                scheduleReadinessCheck()
+            }
         }
 
         override fun onReceivedError(
@@ -157,7 +154,11 @@ class WebPageLoader(
             request: WebResourceRequest,
             error: WebResourceError,
         ) {
-            if (request.isForMainFrame && state.value is LoadState.Loading) {
+            val failedUrl = request.url.toString()
+            if (request.isForMainFrame && state.value is LoadState.Loading &&
+                (freshness.matchesStarted(failedUrl) ||
+                    (!freshness.hasStarted() && (state.value as? LoadState.Loading)?.url == failedUrl))
+            ) {
                 cancelTimers()
                 state.value = LoadState.Failed(
                     url = request.url.toString(),
@@ -176,7 +177,9 @@ class WebPageLoader(
         if (state.value !is LoadState.Loading) return
         readinessRunnable?.let { mainHandler.removeCallbacks(it) }
         val generation = ++readinessGeneration
-        fun stillCurrent() = generation == readinessGeneration && state.value is LoadState.Loading
+        val documentRevision = freshness.revision
+        fun stillCurrent() = generation == readinessGeneration &&
+            state.value is LoadState.Loading && freshness.accepts(documentRevision, webView.url)
         readinessRunnable = Runnable {
             readinessRunnable = null
             if (!stillCurrent()) return@Runnable
@@ -214,6 +217,7 @@ class WebPageLoader(
         if (activeNavigation !== attempt) return
         val loading = state.value as? LoadState.Loading ?: return
         cancelTimers()
+        freshness.reset()
         state.value = LoadState.Failed(loading.url, message)
         webView.stopLoading()
     }
@@ -245,6 +249,14 @@ class WebPageLoader(
 
     fun currentUrl(): String = webView.url ?: ""
 
+    /** Never expose the previous DOM while a new main-frame load is pending. */
+    internal fun readyDocumentStamp(): DocumentStamp? {
+        val ready = state.value as? LoadState.Ready ?: return null
+        val url = webView.url ?: return null
+        if (url != ready.url || !freshness.accepts(freshness.revision, url)) return null
+        return DocumentStamp(freshness.revision, url)
+    }
+
     /** 加载 URL（主线程调用；自动补全 https://，放行 file:///about:） */
     fun loadUrl(rawUrl: String) = startNavigation(rawUrl, Any(), NAVIGATION_TIMEOUT_MS)
 
@@ -259,6 +271,7 @@ class WebPageLoader(
         }
         cancelTimers()
         activeNavigation = attempt
+        freshness.reset()
         loadStartAt = SystemClock.elapsedRealtime()
         readinessRetryCount = 0
         state.value = LoadState.Loading(url)
@@ -276,7 +289,14 @@ class WebPageLoader(
                     startNavigation(rawUrl, attempt, timeoutMs)
                 }
             },
-            awaitTerminal = { state.first { it is LoadState.Ready || it is LoadState.Failed } },
+            awaitTerminal = {
+                withContext(Dispatchers.Main.immediate) {
+                    state.first {
+                        check(activeNavigation === attempt) { "Navigation was superseded" }
+                        it is LoadState.Ready || it is LoadState.Failed
+                    }
+                }
+            },
             onAborted = {
                 // Do not wait on a stalled Android main thread to release the caller.
                 // The identity check prevents delayed cleanup from stopping a newer load.
@@ -297,7 +317,17 @@ class WebPageLoader(
     )
 
     fun goBack() {
-        if (webView.canGoBack()) webView.goBack()
+        if (!webView.canGoBack()) return
+        val history = webView.copyBackForwardList()
+        val target = history.getItemAtIndex(history.currentIndex - 1)?.url ?: currentUrl()
+        cancelTimers()
+        activeNavigation = Any()
+        freshness.reset()
+        loadStartAt = SystemClock.elapsedRealtime()
+        readinessRetryCount = 0
+        state.value = LoadState.Loading(target)
+        scheduleTimeout()
+        webView.goBack()
     }
 
     fun destroy() {

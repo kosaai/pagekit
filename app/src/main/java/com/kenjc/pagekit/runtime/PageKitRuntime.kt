@@ -16,6 +16,7 @@ import com.kenjc.pagekit.net.ProxyConfig
 import com.kenjc.pagekit.net.SharedPreferencesProxySettings
 import com.kenjc.pagekit.engine.BrowserController
 import com.kenjc.pagekit.engine.ContentExtractor
+import com.kenjc.pagekit.engine.DocumentStamp
 import com.kenjc.pagekit.engine.HtmlToMarkdown
 import com.kenjc.pagekit.engine.LoadState
 import com.kenjc.pagekit.engine.SearchHit
@@ -109,21 +110,46 @@ class AndroidPageKitRuntime(
 
     /** 提取结果 LRU：重复 URL 直接命中，交互操作后整体失效（详见 ExtractionResultCache）。 */
     private val resultCache = ExtractionResultCache()
+    private var cachedDocument: DocumentStamp? = null
+
+    private suspend fun readyDocument(): DocumentStamp = withContext(Dispatchers.Main.immediate) {
+        checkNotNull(loader.readyDocumentStamp()) { "Page is not ready; wait for navigation before reading the DOM" }
+    }
+
+    private suspend fun <T> readCurrentDocument(block: suspend (DocumentStamp) -> T): T {
+        val before = readyDocument()
+        val result = block(before)
+        check(readyDocument() == before) { "Page changed during extraction; take a new snapshot" }
+        return result
+    }
 
     override suspend fun fetch(request: FetchRequest): RuntimePageResult {
-        resultCache.get(request)?.let { return it }
+        val current = withContext(Dispatchers.Main.immediate) { loader.readyDocumentStamp() }
+        if (current != null && current == cachedDocument) {
+            resultCache.get(request)?.let { return it }
+        }
+        invalidateResultCache()
         loadAndAwait(request.url)
-        return extractCurrent(request).also { resultCache.put(request, it) }
+        val stamp = readyDocument()
+        val result = extractCurrent(request)
+        check(readyDocument() == stamp) { "Page changed during fetch" }
+        resultCache.put(request, result)
+        cachedDocument = stamp
+        return result
     }
 
     override suspend fun search(url: String, engine: String, limit: Int): List<SearchHit> {
+        invalidateResultCache()
         loadAndAwait(url)
-        return searchResultExtractor.extract(loader.webView, engine, limit)
+        return readCurrentDocument { searchResultExtractor.extract(loader.webView, engine, limit) }
     }
 
-    override suspend fun extractCurrent(request: FetchRequest): RuntimePageResult {
+    override suspend fun extractCurrent(request: FetchRequest): RuntimePageResult =
+        readCurrentDocument { stamp -> extractDocument(request, stamp) }
+
+    private suspend fun extractDocument(request: FetchRequest, stamp: DocumentStamp): RuntimePageResult {
         val startedAt = System.currentTimeMillis()
-        val pageUrl = withContext(Dispatchers.Main.immediate) { loader.currentUrl() }
+        val pageUrl = stamp.url
         val elementHidingRules = adBlocker.elementHidingRules(pageUrl)
         val extracted = withContext(Dispatchers.Main.immediate) {
             extractor.extract(loader.webView, elementHidingRules)
@@ -205,40 +231,60 @@ class AndroidPageKitRuntime(
         }
     }
 
-    override suspend fun listInteractiveElements(): List<String> = controller.snapshot(loader.webView)
-    override suspend fun click(elementId: String): String = controller.click(loader.webView, elementId).also { resultCache.invalidateAll() }
-    override suspend fun type(elementId: String, text: String): String = controller.type(loader.webView, elementId, text).also { resultCache.invalidateAll() }
-    override suspend fun select(elementId: String, value: String): String = controller.select(loader.webView, elementId, value).also { resultCache.invalidateAll() }
-    override suspend fun scroll(dx: Int, dy: Int): String = controller.scroll(loader.webView, dx, dy).also { resultCache.invalidateAll() }
+    override suspend fun listInteractiveElements(): List<String> =
+        readCurrentDocument { controller.snapshot(loader.webView) }
+
+    private fun invalidateResultCache() {
+        cachedDocument = null
+        resultCache.invalidateAll()
+    }
+    override suspend fun click(elementId: String): String {
+        invalidateResultCache()
+        return controller.click(loader.webView, elementId)
+    }
+    override suspend fun type(elementId: String, text: String): String {
+        invalidateResultCache()
+        return controller.type(loader.webView, elementId, text)
+    }
+    override suspend fun select(elementId: String, value: String): String {
+        invalidateResultCache()
+        return controller.select(loader.webView, elementId, value)
+    }
+    override suspend fun scroll(dx: Int, dy: Int): String {
+        invalidateResultCache()
+        return controller.scroll(loader.webView, dx, dy)
+    }
     override suspend fun annotate(on: Boolean): String = controller.annotate(loader.webView, on)
     override suspend fun title(): String = controller.title(loader.webView)
     override suspend fun inspect(elementId: String): String = controller.inspect(loader.webView, elementId)
-    override suspend fun armSubmitHook(): String = controller.armSubmitHook(loader.webView).also { resultCache.invalidateAll() }
+    override suspend fun armSubmitHook(): String {
+        invalidateResultCache()
+        return controller.armSubmitHook(loader.webView)
+    }
     override suspend fun currentUrl(): String = withContext(Dispatchers.Main.immediate) { loader.currentUrl() }
 
-    override suspend fun navigate(url: String): Pair<Boolean, String> =
-        loader.navigateAwait(url).also { resultCache.invalidateAll() }
+    override suspend fun navigate(url: String): Pair<Boolean, String> {
+        invalidateResultCache()
+        return loader.navigateAwait(url)
+    }
 
-    override suspend fun goBack(): Pair<Boolean, String> = withContext(Dispatchers.Main.immediate) {
-        if (!loader.webView.canGoBack()) {
-            false to loader.currentUrl()
-        } else {
-            // 退一页通常不会触发 loadUrl 级别的网络等待，直接退并等待终态。
-            loader.webView.goBack()
-            loader.state.value = LoadState.Loading(loader.currentUrl())
+    override suspend fun goBack(): Pair<Boolean, String> {
+        invalidateResultCache()
+        val initial = withContext(Dispatchers.Main.immediate) {
+            if (!loader.webView.canGoBack()) return@withContext false to loader.currentUrl()
+            loader.goBack()
             true to loader.currentUrl()
         }
-    }.let { initial ->
-        withTimeoutOrNull(NAV_BACK_TIMEOUT_MS) {
-            loader.state.first { it !is LoadState.Loading }
-        }.let { terminal ->
-            when (terminal) {
-                is LoadState.Ready -> true to terminal.url
-                is LoadState.Failed -> false to terminal.url
-                else -> initial // 超时仍 Loading：回退是否成功以初始判定为准
-            }
+        if (!initial.first) return initial
+        val terminal = withTimeoutOrNull(NAV_BACK_TIMEOUT_MS) {
+            loader.state.first { it is LoadState.Ready || it is LoadState.Failed }
         }
-    }.also { resultCache.invalidateAll() }
+        return when (terminal) {
+            is LoadState.Ready -> true to terminal.url
+            is LoadState.Failed -> false to terminal.url
+            else -> false to initial.second
+        }
+    }
 
     fun destroy() = loader.destroy()
 
