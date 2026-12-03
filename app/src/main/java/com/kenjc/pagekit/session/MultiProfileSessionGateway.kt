@@ -110,6 +110,8 @@ class MultiProfileSessionGateway(
     val activeWebView: StateFlow<WebView?> get() = localSessions.activeWebView
     val activeSessionId: StateFlow<String?> get() = localSessions.activeSessionId
 
+    fun showDefaultForUi() = localSessions.showDefaultForUi()
+
     /** 动态调整每 profile 的最大并发 session 数，并立即收缩默认 profile 池。 */
     suspend fun setMaxSessions(value: Int) {
         localSessions.maxSessions = value

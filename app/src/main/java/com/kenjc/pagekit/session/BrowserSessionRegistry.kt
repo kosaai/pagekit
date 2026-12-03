@@ -44,6 +44,7 @@ class BrowserSessionRegistry(
 
     private val registryMutex = Mutex()
     private val entries = linkedMapOf<String, Entry>()
+    private val defaultUiWebView = defaultSession?.webView
     private val defaultFactory: (suspend () -> BrowserSessionComponents)? =
         defaultSession?.let { { it } }
 
@@ -240,6 +241,13 @@ class BrowserSessionRegistry(
                 entries[DEFAULT_SESSION_ID] = it
             }
         }
+    }
+
+    /** UI navigation explicitly returns to its persistent default browser. */
+    fun showDefaultForUi() {
+        val view = defaultUiWebView ?: return
+        _activeSessionId.value = DEFAULT_SESSION_ID
+        _activeWebView.value = view
     }
 
     private fun publishActive(sessionId: String, entry: Entry) {

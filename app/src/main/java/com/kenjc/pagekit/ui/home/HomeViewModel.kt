@@ -269,7 +269,10 @@ class HomeViewModel(
     @Volatile
     var onExtracted: ((ExtractUiState) -> Unit)? = null
 
-    fun loadUrl(url: String) = loader.loadUrl(url)
+    fun loadUrl(url: String) {
+        getApplication<PageKitApp>().sessionGateway.showDefaultForUi()
+        loader.loadUrl(url)
+    }
 
     fun armAutoExtract() {
         autoExtractArmed = true
@@ -286,7 +289,10 @@ class HomeViewModel(
         }
     }
 
-    fun goBack() = loader.goBack()
+    fun goBack() {
+        getApplication<PageKitApp>().sessionGateway.showDefaultForUi()
+        loader.goBack()
+    }
 
     fun extract() {
         if (_extractState.value.running) return

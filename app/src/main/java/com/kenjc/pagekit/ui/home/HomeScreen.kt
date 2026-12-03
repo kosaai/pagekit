@@ -154,7 +154,10 @@ fun HomeScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(
-                    onClick = { vm.loadUrl(urlInput) },
+                    onClick = {
+                        selectedTab = 0
+                        vm.loadUrl(urlInput)
+                    },
                     enabled = urlInput.isNotBlank(),
                 ) {
                     Text("تحميل")
@@ -227,7 +230,7 @@ fun HomeScreen(
                 when (selectedTab) {
                     0 -> {
                         // 跟随当前活跃 session 的 WebView：Agent 在哪个页面干活，屏上就显示哪个。
-                        val currentWebView = activeWebView
+                        val currentWebView = activeWebView ?: vm.loader.webView.takeIf { loadState !is LoadState.Idle }
                         if (currentWebView != null) {
                             WebViewTab(webView = currentWebView)
                         } else {
