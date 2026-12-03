@@ -5,6 +5,8 @@ import com.kenjc.pagekit.api.DefaultPageKitApi
 import com.kenjc.pagekit.engine.adblock.AssetHostsRuleRepository
 import com.kenjc.pagekit.engine.adblock.AssetCosmeticRuleRepository
 import com.kenjc.pagekit.engine.adblock.CompositeAdBlocker
+import com.kenjc.pagekit.engine.adblock.AdBlockSettings
+import com.kenjc.pagekit.engine.adblock.SwitchableAdBlocker
 import com.kenjc.pagekit.engine.adblock.HostsAdBlocker
 import com.kenjc.pagekit.engine.adblock.RuleUpdateScheduler
 import com.kenjc.pagekit.mcp.PageKitMcpServerController
@@ -90,7 +92,10 @@ class PageKitApp : Application() {
             repository = hostsRuleRepository,
             initialAllowlist = setOf("localhost", "127.0.0.1", "::1"),
         )
-        val adBlocker = CompositeAdBlocker(hostsAdBlocker, cosmeticRuleRepository)
+        val adBlocker = SwitchableAdBlocker(
+            AdBlockSettings(filesDir),
+            CompositeAdBlocker(hostsAdBlocker, cosmeticRuleRepository),
+        )
         llmSettings = SharedPreferencesLlmSettings(this)
         mcpTokenStore = McpTokenStore(this).also { it.token }
         val compressor = OpenAiCompatibleCompressor(llmSettings)

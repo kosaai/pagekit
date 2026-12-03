@@ -103,6 +103,8 @@ fun HomeScreen(
     val mcpToken by vm.mcpToken.collectAsStateWithLifecycle()
     val screensaverTimeoutMs by vm.screensaverTimeoutMs.collectAsStateWithLifecycle()
     val maxSessions by vm.maxSessions.collectAsStateWithLifecycle()
+    val adBlockEnabled by vm.adBlockEnabled.collectAsStateWithLifecycle()
+    val adBlockError by vm.adBlockError.collectAsStateWithLifecycle()
     val activeWebView by vm.activeWebView.collectAsStateWithLifecycle()
     val activeSessionId by vm.activeSessionId.collectAsStateWithLifecycle()
 
@@ -347,6 +349,9 @@ fun HomeScreen(
             maxSessions = maxSessions,
             onSaveScreensaverTimeout = { vm.saveScreensaverTimeout(it) },
             onSaveMaxSessions = { vm.saveMaxSessions(it) },
+            adBlockEnabled = adBlockEnabled,
+            adBlockError = adBlockError,
+            onSaveAdBlockEnabled = vm::saveAdBlockEnabled,
             onResetToken = { vm.resetMcpToken() },
             onSetToken = { vm.setMcpToken(it) },
             onDismiss = { showProxyDialog = false },
@@ -622,6 +627,9 @@ private fun ProxySettingsDialog(
     maxSessions: Int,
     onSaveScreensaverTimeout: (Long) -> Unit,
     onSaveMaxSessions: (Int) -> Unit,
+    adBlockEnabled: Boolean,
+    adBlockError: Boolean,
+    onSaveAdBlockEnabled: (Boolean) -> Unit,
     onResetToken: () -> Unit,
     onSetToken: (String) -> Unit = {},
     onDismiss: () -> Unit,
@@ -655,8 +663,11 @@ private fun ProxySettingsDialog(
         text = {
             // 分页 + 可滚动：小屏（内容高度受限）也不会把操作按钮挤出可视区
             Column {
-                TabRow(selectedTabIndex = settingsTab) {
-                    listOf("الوكيل", "شاشة التوقف", "التزامن", "Token").forEachIndexed { index, label ->
+                androidx.compose.material3.ScrollableTabRow(
+                    selectedTabIndex = settingsTab,
+                    edgePadding = 0.dp,
+                ) {
+                    listOf("الوكيل", "شاشة التوقف", "التزامن", "Token", "حجب الإعلانات").forEachIndexed { index, label ->
                         Tab(
                             selected = settingsTab == index,
                             onClick = { settingsTab = index },
@@ -783,6 +794,30 @@ private fun ProxySettingsDialog(
                                 fontSize = 12.sp,
                                 color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                        4 -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("حجب الإعلانات", modifier = Modifier.weight(1f))
+                                androidx.compose.material3.Switch(
+                                    checked = adBlockEnabled,
+                                    onCheckedChange = onSaveAdBlockEnabled,
+                                )
+                            }
+                            Text(
+                                if (adBlockEnabled) "الحجب مفعّل" else "الحجب متوقف",
+                                style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+                            )
+                            Text(
+                                "يسري الخيار على جميع الجلسات ويُحفظ تلقائيًا. بعد تغييره، حدّث الموقع لتحميل موارده من جديد. لا يتم حذف Cookie أو بيانات تسجيل الدخول.",
+                                fontSize = 12.sp,
+                                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (adBlockError) {
+                                Text("تعذّر حفظ الإعداد. حاول مجددًا.", color = androidx.compose.material3.MaterialTheme.colorScheme.error)
+                            }
                         }
                         else -> {
                             Text(

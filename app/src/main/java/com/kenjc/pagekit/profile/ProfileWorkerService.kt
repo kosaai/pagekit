@@ -15,6 +15,8 @@ import com.kenjc.pagekit.compress.SharedPreferencesLlmSettings
 import com.kenjc.pagekit.engine.adblock.AssetCosmeticRuleRepository
 import com.kenjc.pagekit.engine.adblock.AssetHostsRuleRepository
 import com.kenjc.pagekit.engine.adblock.CompositeAdBlocker
+import com.kenjc.pagekit.engine.adblock.AdBlockSettings
+import com.kenjc.pagekit.engine.adblock.SwitchableAdBlocker
 import com.kenjc.pagekit.engine.adblock.HostsAdBlocker
 import com.kenjc.pagekit.net.SharedPreferencesProxySettings
 import com.kenjc.pagekit.net.WebViewProxyApplier
@@ -93,12 +95,15 @@ open class ProfileWorkerService : Service() {
     private inner class Dispatcher(private val slot: Int) {
         private val hostsRepository = AssetHostsRuleRepository(this@ProfileWorkerService).also { it.start(scope) }
         private val cosmeticRepository = AssetCosmeticRuleRepository(this@ProfileWorkerService).also { it.start(scope) }
-        private val adBlocker = CompositeAdBlocker(
-            HostsAdBlocker(
-                repository = hostsRepository,
-                initialAllowlist = setOf("localhost", "127.0.0.1", "::1"),
+        private val adBlocker = SwitchableAdBlocker(
+            AdBlockSettings(filesDir),
+            CompositeAdBlocker(
+                HostsAdBlocker(
+                    repository = hostsRepository,
+                    initialAllowlist = setOf("localhost", "127.0.0.1", "::1"),
+                ),
+                cosmeticRepository,
             ),
-            cosmeticRepository,
         )
         private val compressor = OpenAiCompatibleCompressor(SharedPreferencesLlmSettings(this@ProfileWorkerService))
         private val profileMutex = Mutex()

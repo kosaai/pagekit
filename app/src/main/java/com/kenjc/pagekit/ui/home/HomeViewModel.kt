@@ -10,6 +10,7 @@ import com.kenjc.pagekit.compress.LlmConfig
 import com.kenjc.pagekit.compress.LlmConfigStatus
 import com.kenjc.pagekit.compress.LlmSettings
 import com.kenjc.pagekit.engine.LoadState
+import com.kenjc.pagekit.engine.adblock.AdBlockSettings
 import com.kenjc.pagekit.engine.SearchEngine
 import com.kenjc.pagekit.PageKitApp
 import com.kenjc.pagekit.ui.arabicErrorMessage
@@ -81,12 +82,24 @@ class HomeViewModel(
     val llmStatus: StateFlow<LlmConfigStatus> = _llmStatus.asStateFlow()
     val llmConfigMessage = MutableStateFlow("")
 
+    private val adBlockSettings = AdBlockSettings(app.filesDir)
+    private val _adBlockEnabled = MutableStateFlow(adBlockSettings.isEnabled())
+    val adBlockEnabled: StateFlow<Boolean> = _adBlockEnabled.asStateFlow()
+    private val _adBlockError = MutableStateFlow(false)
+    val adBlockError: StateFlow<Boolean> = _adBlockError.asStateFlow()
+
+    fun saveAdBlockEnabled(value: Boolean) {
+        _adBlockError.value = runCatching { adBlockSettings.setEnabled(value) }.isFailure
+        _adBlockEnabled.value = adBlockSettings.isEnabled()
+    }
+
     private val _proxyConfig = MutableStateFlow(proxySettings.load())
     val proxyConfig: StateFlow<ProxyConfig> = _proxyConfig.asStateFlow()
 
     /** 广播/adb 写入配置后的通知入口：刷新 UI 流（设置对话框、并发数等立即反映新值）。 */
     fun onExternalConfigChanged() {
         _proxyConfig.value = proxySettings.load()
+        _adBlockEnabled.value = adBlockSettings.isEnabled()
         _screensaverTimeoutMs.value = screensaverSettings.load()
         _maxSessions.value = screensaverSettings.loadMaxSessions()
         _mcpToken.value = getApplication<PageKitApp>().mcpTokenStore.token
