@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.BottomAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,7 +62,9 @@ private fun WebView.browserState() = FullBrowserState(
  */
 @Composable
 internal fun rememberFullBrowserState(webView: WebView, visible: Boolean): FullBrowserState {
-    var state by remember(webView) { mutableStateOf(webView.browserState()) }
+    var state by remember(webView, visible) {
+        mutableStateOf(if (visible) webView.browserState() else FullBrowserState())
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(webView, visible, lifecycle) {
         if (visible) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -142,6 +145,7 @@ internal fun FullBrowserTopBar(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FullBrowserBottomBar(
     state: FullBrowserState,

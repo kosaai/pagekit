@@ -160,15 +160,15 @@ fun HomeScreen(
                 )
             } else {
                 TopAppBar(
-                title = { Text(activeSessionId?.let { "PageKit · ${ltrDisplay(it)}" } ?: "PageKit") },
-                actions = {
-                    IconButton(onClick = onEnterScreensaver) {
-                        Icon(Icons.Default.Lock, contentDescription = "تشغيل شاشة التوقف الآن")
-                    }
-                    IconButton(onClick = { showProxyDialog = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "الإعدادات")
-                    }
-                },
+                    title = { Text(activeSessionId?.let { "PageKit · ${ltrDisplay(it)}" } ?: "PageKit") },
+                    actions = {
+                        IconButton(onClick = onEnterScreensaver) {
+                            Icon(Icons.Default.Lock, contentDescription = "تشغيل شاشة التوقف الآن")
+                        }
+                        IconButton(onClick = { showProxyDialog = true }) {
+                            Icon(Icons.Default.Settings, contentDescription = "الإعدادات")
+                        }
+                    },
                 )
             }
         },
@@ -205,127 +205,129 @@ fun HomeScreen(
                 .fillMaxSize(),
         ) {
             if (!fullBrowser) {
-            // URL 输入栏 + 加载 + 提取
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = urlInput,
-                    textStyle = technicalInputStyle(),
-                    onValueChange = { urlInput = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    label = { Text("URL") },
-                    placeholder = { Text("https://…") },
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        imeAction = ImeAction.Go,
-                    ),
-                    keyboardActions = KeyboardActions(onGo = { loadFromDashboard() }),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = ::loadFromDashboard,
-                    enabled = urlInput.isNotBlank(),
+                // URL 输入栏 + 加载 + 提取
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("تحميل")
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                OutlinedButton(
-                    onClick = vm::extract,
-                    enabled = loadState is LoadState.Ready &&
-                        !extractState.running &&
-                        (compressionMode != "focus" || focusIntent.isNotBlank()),
-                ) {
-                    Text("استخراج")
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                listOf("raw", "compact", "focus").forEach { mode ->
-                    OutlinedButton(
-                        onClick = { vm.setCompressionMode(mode) },
-                        enabled = compressionMode != mode,
-                        modifier = Modifier.padding(end = 6.dp),
-                    ) { Text(when (mode) { "raw" -> "خام"; "compact" -> "مختصر"; "focus" -> "مركّز"; else -> mode }) }
-                }
-                if (compressionMode == "focus") {
                     OutlinedTextField(
-                        value = focusIntent,
-                        textStyle = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.ContentOrRtl, textAlign = TextAlign.Start),
-                        onValueChange = vm::setFocusIntent,
+                        value = urlInput,
+                        textStyle = technicalInputStyle(),
+                        onValueChange = { urlInput = it },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
-                        label = { Text("هدف الاستخراج") },
+                        label = { Text("URL") },
+                        placeholder = { Text("https://…") },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            imeAction = ImeAction.Go,
+                        ),
+                        keyboardActions = KeyboardActions(onGo = { loadFromDashboard() }),
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = ::loadFromDashboard,
+                        enabled = urlInput.isNotBlank(),
+                    ) {
+                        Text("تحميل")
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = vm::extract,
+                        enabled = loadState is LoadState.Ready &&
+                            !extractState.running &&
+                            (compressionMode != "focus" || focusIntent.isNotBlank()),
+                    ) {
+                        Text("استخراج")
+                    }
                 }
-            }
 
-            // 顶部 Tab：网页 / Markdown / JSON
-            TabRow(selectedTabIndex = selectedTab) {
-                VIEW_TABS.forEachIndexed { index, title ->
-                    Tab(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
-                        text = { Text(title) },
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf("raw", "compact", "focus").forEach { mode ->
+                        OutlinedButton(
+                            onClick = { vm.setCompressionMode(mode) },
+                            enabled = compressionMode != mode,
+                            modifier = Modifier.padding(end = 6.dp),
+                        ) { Text(when (mode) { "raw" -> "خام"; "compact" -> "مختصر"; "focus" -> "مركّز"; else -> mode }) }
+                    }
+                    if (compressionMode == "focus") {
+                        OutlinedTextField(
+                            value = focusIntent,
+                            textStyle = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.ContentOrRtl, textAlign = TextAlign.Start),
+                            onValueChange = vm::setFocusIntent,
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text("هدف الاستخراج") },
+                        )
+                    }
+                }
+
+                // 顶部 Tab：网页 / Markdown / JSON
+                TabRow(selectedTabIndex = selectedTab) {
+                    VIEW_TABS.forEachIndexed { index, title ->
+                        Tab(
+                            selected = selectedTab == index,
+                            onClick = { selectedTab = index },
+                            text = { Text(title) },
+                        )
+                    }
+                }
+
+                // 状态行
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        modifier = Modifier.weight(1f),
+                        text = when (val s = loadState) {
+                            is LoadState.Idle -> "أدخل URL ثم اضغط على تحميل"
+                            is LoadState.Loading -> "جارٍ التحميل… ${ltrDisplay(s.url)}"
+                            is LoadState.Ready -> "جاهزة · ${ltrDisplay("${s.elapsedMs}ms")} · ${s.title.ifBlank { ltrDisplay(s.url) }}"
+                            is LoadState.Failed -> "فشل التحميل: ${arabicErrorMessage(s.message)}"
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    TextButton(onClick = ::openBrowser) { Text("عرض كامل") }
                 }
-            }
-
-            // 状态行
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    text = when (val s = loadState) {
-                        is LoadState.Idle -> "أدخل URL ثم اضغط على تحميل"
-                        is LoadState.Loading -> "جارٍ التحميل… ${ltrDisplay(s.url)}"
-                        is LoadState.Ready -> "جاهزة · ${ltrDisplay("${s.elapsedMs}ms")} · ${s.title.ifBlank { ltrDisplay(s.url) }}"
-                        is LoadState.Failed -> "فشل التحميل: ${arabicErrorMessage(s.message)}"
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
             }
 
             // One WebView host for both layouts. Keep its composition identity when
             // expanding or collapsing the browser; never create a second browser.
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 if (fullBrowser || selectedTab == 0) {
-                        if (fullBrowser || activeWebView != null || loadState !is LoadState.Idle) {
-                            WebViewTab(webView = currentWebView)
-                        } else {
-                            Box(Modifier.fillMaxSize()) {
-                                Text(
-                                    "بانتظار المهام…\nستظهر الصفحة هنا عند وصول طلب من Agent",
-                                    modifier = Modifier.align(Alignment.Center),
-                                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        if (!fullBrowser && loadState is LoadState.Loading) {
-                            // 不叠加旋转指示器：Compose 的无限动画会每帧重绘整个窗口（含 WebView），
-                            // 在页面长时间停在 Loading 时实测把整机 CPU 打到 170%+（约 1.7 核）。
-                            // 加载进度由上方状态栏文本（「加载中… <url>」）承载，静态绘制不产生逐帧重绘。
+                    if (fullBrowser || activeWebView != null || loadState !is LoadState.Idle) {
+                        WebViewTab(webView = currentWebView)
+                    } else {
+                        Box(Modifier.fillMaxSize()) {
                             Text(
-                                "جارٍ التحميل…",
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(top = 8.dp),
-                                style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                                "بانتظار المهام…\nستظهر الصفحة هنا عند وصول طلب من Agent",
+                                modifier = Modifier.align(Alignment.Center),
                                 color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        if (!fullBrowser) ElementsPanel(vm)
+                    }
+                    if (!fullBrowser && loadState is LoadState.Loading) {
+                        // 不叠加旋转指示器：Compose 的无限动画会每帧重绘整个窗口（含 WebView），
+                        // 在页面长时间停在 Loading 时实测把整机 CPU 打到 170%+（约 1.7 核）。
+                        // 加载进度由上方状态栏文本（「加载中… <url>」）承载，静态绘制不产生逐帧重绘。
+                        Text(
+                            "جارٍ التحميل…",
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 8.dp),
+                            style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (!fullBrowser) ElementsPanel(vm)
                 } else {
                     when (selectedTab) {
                         1 -> MarkdownTab(extractState)
