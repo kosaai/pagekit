@@ -259,6 +259,67 @@ class BrowserSessionRegistryTest {
         }
     }
 
+    @Test
+    fun automaticPoolUsesAnotherSessionWhileFirstIsBusy() = runBlocking {
+        val registry = BrowserSessionRegistry(
+            profileId = "test",
+            processSlot = 0,
+            initialMaxSessions = 2,
+            factory = BrowserSessionFactory {
+                BrowserSessionComponents(DefaultPageKitApi(FakeRuntime(AtomicInteger(), AtomicInteger())), {})
+            },
+        )
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val first = async(start = CoroutineStart.UNDISPATCHED) {
+            registry.withAnyApi {
+                entered.complete(Unit)
+                release.await()
+            }
+        }
+        try {
+            entered.await()
+            val second = withTimeout(1_000) { registry.withAnyApi { it.currentUrl() } }
+            release.complete(Unit)
+            assertFalse(first.await().first == second.first)
+            assertEquals(2, registry.list().size)
+        } finally {
+            release.complete(Unit)
+            first.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun evictionCannotRemoveBusySession() = runBlocking {
+        val registry = BrowserSessionRegistry(
+            profileId = "test",
+            processSlot = 0,
+            initialMaxSessions = 1,
+            factory = BrowserSessionFactory {
+                BrowserSessionComponents(DefaultPageKitApi(FakeRuntime(AtomicInteger(), AtomicInteger())), {})
+            },
+        )
+        val id = registry.create("s0_0000000000000001").sessionId
+        val release = CompletableDeferred<Unit>()
+        val busy = launch(start = CoroutineStart.UNDISPATCHED) {
+            registry.withApi(id) { release.await() }
+        }
+        try {
+            withTimeout(1_000) {
+                try {
+                    registry.create("s0_0000000000000002", evictIdleMs = 0)
+                    error("busy session must not be evicted")
+                } catch (_: IllegalArgumentException) {
+                    // Expected: the only session is busy.
+                }
+            }
+        } finally {
+            release.complete(Unit)
+            busy.cancelAndJoin()
+        }
+        assertEquals(listOf(id), registry.list().map { it.sessionId })
+    }
+
     private class FakeRuntime(
         private val concurrent: AtomicInteger,
         private val maxConcurrent: AtomicInteger,

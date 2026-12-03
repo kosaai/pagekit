@@ -4,6 +4,8 @@ import android.webkit.WebView
 import com.kenjc.pagekit.api.DefaultPageKitApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,7 +37,7 @@ class BrowserSessionRegistry(
     private data class Entry(
         val components: BrowserSessionComponents,
         val createdAtEpochMs: Long,
-        var lastAccessEpochMs: Long,
+        @Volatile var lastAccessEpochMs: Long,
         val isDefault: Boolean,
         val operationMutex: Mutex = Mutex(),
     )
@@ -80,7 +82,8 @@ class BrowserSessionRegistry(
                     val cutoff = System.currentTimeMillis() - evictIdleMs
                     entries.entries
                         .filter { !it.value.isDefault && it.value.lastAccessEpochMs <= cutoff }
-                        .minByOrNull { it.value.lastAccessEpochMs }
+                        .sortedBy { it.value.lastAccessEpochMs }
+                        .firstOrNull { it.value.operationMutex.tryLock() }
                 } else {
                     null
                 }
@@ -96,7 +99,11 @@ class BrowserSessionRegistry(
             }
         }?.let { evicted ->
             // 锁外销毁；若销毁失败仅记录，不影响新 session 创建。
-            evicted.operationMutex.withLock { runCatching { evicted.components.destroy() } }
+            try {
+                withContext(NonCancellable) { runCatching { evicted.components.destroy() } }
+            } finally {
+                evicted.operationMutex.unlock()
+            }
         }
 
         val entry = registryMutex.withLock {
@@ -154,13 +161,17 @@ class BrowserSessionRegistry(
         for ((id, entry) in victims) {
             // 尝试立即获取操作锁：拿不到说明正有操作在跑（刚活跃），放弃本次回收。
             if (!entry.operationMutex.tryLock()) continue
-            val removed = registryMutex.withLock { if (entries[id] === entry) entries.remove(id) else null }
             try {
-                if (removed != null) entry.components.destroy()
+                val removed = registryMutex.withLock {
+                    if (entries[id] === entry && entry.lastAccessEpochMs <= cutoff) entries.remove(id) else null
+                }
+                if (removed != null) {
+                    withContext(NonCancellable) { entry.components.destroy() }
+                    closed.add(id)
+                }
             } finally {
                 entry.operationMutex.unlock()
             }
-            if (removed != null) closed.add(id)
         }
         return closed
     }
@@ -189,12 +200,25 @@ class BrowserSessionRegistry(
         // Never suspend on an operation lock while holding registryMutex.
         // Revalidate after acquiring the lease: a concurrent close may have removed it.
         return entry.operationMutex.withLock {
-            registryMutex.withLock {
-                check(entries[sessionId] === entry) { "session closed: $sessionId" }
-                entry.lastAccessEpochMs = System.currentTimeMillis()
-            }
-            publishActive(sessionId, entry)
+            runWithLease(sessionId, entry, block)
+        }
+    }
+
+    private suspend fun <T> runWithLease(
+        sessionId: String,
+        entry: Entry,
+        block: suspend (DefaultPageKitApi) -> T,
+    ): T {
+        registryMutex.withLock {
+            check(entries[sessionId] === entry) { "session closed: $sessionId" }
+            entry.lastAccessEpochMs = System.currentTimeMillis()
+        }
+        publishActive(sessionId, entry)
+        return try {
             block(entry.components.api)
+        } finally {
+            // An operation that just completed is not an old idle session.
+            entry.lastAccessEpochMs = System.currentTimeMillis()
         }
     }
 
@@ -222,25 +246,38 @@ class BrowserSessionRegistry(
      * 返回 (session_id, 结果)，session_id 用于回显给调用方做后续固定路由。
      */
     suspend fun <T> withAnyApi(block: suspend (DefaultPageKitApi) -> T): Pair<String, T> {
-        val sid = registryMutex.withLock {
+        val (sid, entry, acquired) = registryMutex.withLock {
             val pool = entries.entries.filter { !it.value.isDefault }
-            val idle = pool.filter { !it.value.operationMutex.isLocked }
-                .minByOrNull { it.value.lastAccessEpochMs }
+                .sortedBy { it.value.lastAccessEpochMs }
+            // Reserve an idle session atomically, not merely by reading isLocked.
+            val idle = pool.firstOrNull { it.value.operationMutex.tryLock() }
             when {
-                idle != null -> idle.key
+                idle != null -> Triple(idle.key, idle.value, true)
                 entries.size < maxSessions -> {
                     val id = newSessionId(processSlot)
                     val components = factory.create(id)
                     val now = System.currentTimeMillis()
-                    entries[id] = Entry(components, now, now, isDefault = false)
-                    id
+                    val created = Entry(components, now, now, isDefault = false)
+                    check(created.operationMutex.tryLock())
+                    entries[id] = created
+                    Triple(id, created, true)
                 }
-                else -> pool.minByOrNull { it.value.lastAccessEpochMs }?.key
-                    ?: error("profile $profileId has no available pool session")
+                else -> {
+                    val pick = pool.firstOrNull()
+                        ?: error("profile $profileId has no available pool session")
+                    Triple(pick.key, pick.value, false)
+                }
             }
         }
-        // withApi owns the lease and releases it on success, failure and cancellation.
-        return sid to withApi(sid, block)
+        if (!acquired) {
+            // Wait outside the registry lock; revalidate the exact entry after waiting.
+            return sid to entry.operationMutex.withLock { runWithLease(sid, entry, block) }
+        }
+        return try {
+            sid to runWithLease(sid, entry, block)
+        } finally {
+            entry.operationMutex.unlock()
+        }
     }
 
     /**
